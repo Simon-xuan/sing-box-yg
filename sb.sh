@@ -1,5 +1,5 @@
 #!/bin/bash
-# Simon-xuan 分支，2026-12-19。菜单 3、7、8 支持独立握手目标与安全切换。
+# Simon-xuan 分支，2026-12-19。菜单 3、7、8 支持节点开关、独立握手目标与更新校验。
 export LANG=en_US.UTF-8
 red='\033[0;31m'
 green='\033[0;32m'
@@ -35,7 +35,23 @@ release="Centos"
 else 
 red "脚本不支持当前的系统，请选择使用Ubuntu,Debian,Centos系统。" && exit
 fi
-export sbfiles="/etc/s-box/sb10.json /etc/s-box/sb11.json /etc/s-box/sb.json"
+# 旧菜单依赖完整的入站数组和固定行号，服务始终读取 sb.json。
+yg_load_nodes(){
+    local root=/etc/s-box state=yg-nodes
+    yg_config="$root/sb.json"
+    yg_mask=11111
+    if [[ -e "$root/$state" || -e "$root/sb-full.json" || -L "$root/$state" || -L "$root/sb-full.json" ]]; then
+        yg_config="$root/sb-full.json"
+        if [[ ! -f "$yg_config" || ! -f "$root/$state" || -L "$yg_config" || -L "$root/$state" ]]; then
+            red "节点配置不完整，请检查 sb-full.json 和 yg-nodes"
+            return 1
+        fi
+        yg_mask=$(cat "$root/$state")
+        [[ "$yg_mask" =~ ^[01]{5}$ && "$yg_mask" == *1* ]] || { red "节点开关记录无效"; return 1; }
+    fi
+    export sbfiles="$root/sb10.json $root/sb11.json $yg_config"
+}
+yg_load_nodes || exit 1
 export sbnh=$(/etc/s-box/sing-box version 2>/dev/null | awk '/version/{print $NF}' 2>/dev/null | cut -d '.' -f 1,2)
 vsid=$(grep -i version_id /etc/os-release | cut -d \" -f2 | cut -d . -f1)
 op=$(cat /etc/redhat-release 2>/dev/null || cat /etc/os-release 2>/dev/null | grep -i pretty_name | cut -d \" -f2)
@@ -981,21 +997,21 @@ fi
 rm -rf /etc/s-box/vm_ws_argo.txt /etc/s-box/vm_ws.txt /etc/s-box/vm_ws_tls.txt
 server_ip=$(cat /etc/s-box/server_ip.log)
 server_ipcl=$(cat /etc/s-box/server_ipcl.log)
-uuid=$(sed 's://.*::g' /etc/s-box/sb.json | jq -r '.inbounds[0].users[0].uuid')
-vl_port=$(sed 's://.*::g' /etc/s-box/sb.json | jq -r '.inbounds[0].listen_port')
-vl_name=$(sed 's://.*::g' /etc/s-box/sb.json | jq -r '.inbounds[0].tls.server_name')
+uuid=$(sed 's://.*::g' "$yg_config" | jq -r '.inbounds[0].users[0].uuid')
+vl_port=$(sed 's://.*::g' "$yg_config" | jq -r '.inbounds[0].listen_port')
+vl_name=$(sed 's://.*::g' "$yg_config" | jq -r '.inbounds[0].tls.server_name')
 public_key=$(cat /etc/s-box/public.key)
-short_id=$(sed 's://.*::g' /etc/s-box/sb.json | jq -r '.inbounds[0].tls.reality.short_id[0]')
+short_id=$(sed 's://.*::g' "$yg_config" | jq -r '.inbounds[0].tls.reality.short_id[0]')
 argo=$(cat /etc/s-box/argo.log 2>/dev/null | grep -a trycloudflare.com | awk 'NR==2{print}' | awk -F// '{print $2}' | awk '{print $1}')
-ws_path=$(sed 's://.*::g' /etc/s-box/sb.json | jq -r '.inbounds[1].transport.path')
-vm_port=$(sed 's://.*::g' /etc/s-box/sb.json | jq -r '.inbounds[1].listen_port')
-tls=$(sed 's://.*::g' /etc/s-box/sb.json | jq -r '.inbounds[1].tls.enabled')
-vm_name=$(sed 's://.*::g' /etc/s-box/sb.json | jq -r '.inbounds[1].tls.server_name')
+ws_path=$(sed 's://.*::g' "$yg_config" | jq -r '.inbounds[1].transport.path')
+vm_port=$(sed 's://.*::g' "$yg_config" | jq -r '.inbounds[1].listen_port')
+tls=$(sed 's://.*::g' "$yg_config" | jq -r '.inbounds[1].tls.enabled')
+vm_name=$(sed 's://.*::g' "$yg_config" | jq -r '.inbounds[1].tls.server_name')
 if [[ "$tls" = "false" ]]; then
 if [[ -f /etc/s-box/cfymjx.txt ]]; then
 vm_name=$(cat /etc/s-box/cfymjx.txt 2>/dev/null)
 else
-vm_name=$(sed 's://.*::g' /etc/s-box/sb.json | jq -r '.inbounds[1].tls.server_name')
+vm_name=$(sed 's://.*::g' "$yg_config" | jq -r '.inbounds[1].tls.server_name')
 fi
 vmadd_local=$server_ipcl
 vmadd_are_local=$server_ip
@@ -1011,7 +1027,7 @@ if [[ "$tls" = "false" ]]; then
 if [[ -f /etc/s-box/cfymjx.txt ]]; then
 vm_name=$(cat /etc/s-box/cfymjx.txt 2>/dev/null)
 else
-vm_name=$(sed 's://.*::g' /etc/s-box/sb.json | jq -r '.inbounds[1].tls.server_name')
+vm_name=$(sed 's://.*::g' "$yg_config" | jq -r '.inbounds[1].tls.server_name')
 fi
 vmadd_local=$server_ipcl
 vmadd_are_local=$server_ip
@@ -1025,7 +1041,7 @@ vmadd_argo=$(cat /etc/s-box/cfvmadd_argo.txt 2>/dev/null)
 else
 vmadd_argo=cloudflare-ech.com
 fi
-hy2_port=$(sed 's://.*::g' /etc/s-box/sb.json | jq -r '.inbounds[2].listen_port')
+hy2_port=$(sed 's://.*::g' "$yg_config" | jq -r '.inbounds[2].listen_port')
 hy2_ports=$(iptables -t nat -nL --line 2>/dev/null | grep -w "$hy2_port" | awk '{print $8}' | sed 's/dpts://; s/dpt://' | tr '\n' ',' | sed 's/,$//')
 if [[ -n $hy2_ports ]]; then
 cmhy2pt=$(echo $hy2_ports | tr ':' '-')
@@ -1035,7 +1051,7 @@ else
 hyps=
 fi
 ym=$(cat /root/ygkkkca/ca.log 2>/dev/null)
-hy2_sniname=$(sed 's://.*::g' /etc/s-box/sb.json | jq -r '.inbounds[2].tls.key_path')
+hy2_sniname=$(sed 's://.*::g' "$yg_config" | jq -r '.inbounds[2].tls.key_path')
 if [[ "$hy2_sniname" = '/etc/s-box/private.key' ]]; then
 SHA256=$(openssl x509 -in /etc/s-box/cert.pem -outform DER | sha256sum | awk '{print $1}')
 echo "$SHA256" > /etc/s-box/SHA256.txt
@@ -1052,9 +1068,9 @@ cl_hy2_ip=$ym
 ins_hy2=0
 hy2_ins=false
 fi
-tu5_port=$(sed 's://.*::g' /etc/s-box/sb.json | jq -r '.inbounds[3].listen_port')
+tu5_port=$(sed 's://.*::g' "$yg_config" | jq -r '.inbounds[3].listen_port')
 ym=$(cat /root/ygkkkca/ca.log 2>/dev/null)
-tu5_sniname=$(sed 's://.*::g' /etc/s-box/sb.json | jq -r '.inbounds[3].tls.key_path')
+tu5_sniname=$(sed 's://.*::g' "$yg_config" | jq -r '.inbounds[3].tls.key_path')
 if [[ "$tu5_sniname" = '/etc/s-box/private.key' ]]; then
 tu5_name=www.bing.com
 sb_tu5_ip=$server_ip
@@ -1068,9 +1084,9 @@ cl_tu5_ip=$ym
 ins=0
 tu5_ins=false
 fi
-an_port=$(sed 's://.*::g' /etc/s-box/sb.json | jq -r '.inbounds[4].listen_port')
+an_port=$(sed 's://.*::g' "$yg_config" | jq -r '.inbounds[4].listen_port')
 ym=$(cat /root/ygkkkca/ca.log 2>/dev/null)
-an_sniname=$(sed 's://.*::g' /etc/s-box/sb.json | jq -r '.inbounds[4].tls.key_path')
+an_sniname=$(sed 's://.*::g' "$yg_config" | jq -r '.inbounds[4].tls.key_path')
 if [[ "$an_sniname" = '/etc/s-box/private.key' ]]; then
 an_name=www.bing.com
 sb_an_ip=$server_ip
@@ -1104,7 +1120,7 @@ echo
 
 resvmess(){
 if [[ "$tls" = "false" ]]; then
-if ps -ef 2>/dev/null | grep "[l]ocalhost:$(sed 's://.*::g' /etc/s-box/sb.json | jq -r '.inbounds[1].listen_port')" >/dev/null 2>&1; then
+if ps -ef 2>/dev/null | grep "[l]ocalhost:$(sed 's://.*::g' "$yg_config" | jq -r '.inbounds[1].listen_port')" >/dev/null 2>&1; then
 echo
 white "~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~"
 red "🚀【 vmess-ws(tls)+Argo 】临时节点信息如下(可选择3-8-3，自定义CDN优选地址)：" && sleep 2
@@ -1609,9 +1625,9 @@ proxies:
 EOF
 }
 
-tls=$(sed 's://.*::g' /etc/s-box/sb.json | jq -r '.inbounds[1].tls.enabled')
-if ps -ef 2>/dev/null | grep -q '[c]loudflared.*run' && ps -ef 2>/dev/null | grep "[l]ocalhost:$(sed 's://.*::g' /etc/s-box/sb.json | jq -r '.inbounds[1].listen_port')" >/dev/null 2>&1 && [ "$tls" = "false" ]; then
-cat > /etc/s-box/sbox.json <<EOF
+tls=$(sed 's://.*::g' "$yg_config" | jq -r '.inbounds[1].tls.enabled')
+if ps -ef 2>/dev/null | grep -q '[c]loudflared.*run' && ps -ef 2>/dev/null | grep "[l]ocalhost:$(sed 's://.*::g' "$yg_config" | jq -r '.inbounds[1].listen_port')" >/dev/null 2>&1 && [ "$tls" = "false" ]; then
+cat > "$1/sbox.json" <<EOF
 $(sball)
 $(sbany2)
 {
@@ -1762,7 +1778,7 @@ $(sbany1)
 }
 EOF
 
-cat > /etc/s-box/clmi.yaml <<EOF
+cat > "$1/clmi.yaml" <<EOF
 $(clall)
 
 $(clany2)
@@ -1888,8 +1904,8 @@ rules:
   - MATCH,🌍选择代理节点
 EOF
 
-elif ! ps -ef 2>/dev/null | grep -q '[c]loudflared.*run' && ps -ef 2>/dev/null | grep "[l]ocalhost:$(sed 's://.*::g' /etc/s-box/sb.json | jq -r '.inbounds[1].listen_port')" >/dev/null 2>&1 && [ "$tls" = "false" ]; then
-cat > /etc/s-box/sbox.json <<EOF
+elif ! ps -ef 2>/dev/null | grep -q '[c]loudflared.*run' && ps -ef 2>/dev/null | grep "[l]ocalhost:$(sed 's://.*::g' "$yg_config" | jq -r '.inbounds[1].listen_port')" >/dev/null 2>&1 && [ "$tls" = "false" ]; then
+cat > "$1/sbox.json" <<EOF
 $(sball)
 $(sbany2)
 {
@@ -1984,7 +2000,7 @@ $(sbany1)
 }
 EOF
 
-cat > /etc/s-box/clmi.yaml <<EOF
+cat > "$1/clmi.yaml" <<EOF
 $(clall)
 
 
@@ -2078,8 +2094,8 @@ rules:
   - MATCH,🌍选择代理节点
 EOF
 
-elif ps -ef 2>/dev/null | grep -q '[c]loudflared.*run' && ! ps -ef 2>/dev/null | grep "[l]ocalhost:$(sed 's://.*::g' /etc/s-box/sb.json | jq -r '.inbounds[1].listen_port')" >/dev/null 2>&1 && [ "$tls" = "false" ]; then
-cat > /etc/s-box/sbox.json <<EOF
+elif ps -ef 2>/dev/null | grep -q '[c]loudflared.*run' && ! ps -ef 2>/dev/null | grep "[l]ocalhost:$(sed 's://.*::g' "$yg_config" | jq -r '.inbounds[1].listen_port')" >/dev/null 2>&1 && [ "$tls" = "false" ]; then
+cat > "$1/sbox.json" <<EOF
 $(sball)
 $(sbany2)
 {
@@ -2174,7 +2190,7 @@ $(sbany1)
 }
 EOF
 
-cat > /etc/s-box/clmi.yaml <<EOF
+cat > "$1/clmi.yaml" <<EOF
 $(clall)
 
 
@@ -2267,7 +2283,7 @@ rules:
 EOF
 
 else
-cat > /etc/s-box/sbox.json <<EOF
+cat > "$1/sbox.json" <<EOF
 $(sball)
 $(sbany2)
         {
@@ -2306,7 +2322,7 @@ $(sbany1)
 }
 EOF
 
-cat > /etc/s-box/clmi.yaml <<EOF
+cat > "$1/clmi.yaml" <<EOF
 $(clall)
 
 $(clany2)
@@ -2358,7 +2374,11 @@ fi
 }
 
 cfargo_ym(){
-tls=$(sed 's://.*::g' /etc/s-box/sb.json | jq -r '.inbounds[1].tls.enabled')
+if [[ "${yg_mask:1:1}" == 0 ]]; then
+    yellow "请先在 3 → 10 启用 VMess 再配置 Argo"
+    return 1
+fi
+tls=$(sed 's://.*::g' "$yg_config" | jq -r '.inbounds[1].tls.enabled')
 if [[ "$tls" = "false" ]]; then
 echo
 yellow "1：添加或者删除Argo临时隧道"
@@ -2406,7 +2426,7 @@ if [ "$menu" = "1" ]; then
 cloudflaredargo
 readp "输入Argo固定隧道Token: " argotoken
 readp "输入Argo固定隧道域名: " argoym
-vm_port=$(sed 's://.*::g' /etc/s-box/sb.json | jq -r '.inbounds[1].listen_port')
+vm_port=$(sed 's://.*::g' "$yg_config" | jq -r '.inbounds[1].listen_port')
 echo
 yellow "注意！Zero Trust设置固定隧道URL端口填写Vmess端口：localhost:$vm_port"
 echo
@@ -2481,8 +2501,8 @@ readp "请选择【0-2】：" menu
 if [ "$menu" = "1" ]; then
 green "请稍等……"
 cloudflaredargo
-ps -ef | grep "[l]ocalhost:$(sed 's://.*::g' /etc/s-box/sb.json | jq -r '.inbounds[1].listen_port')" | awk '{print $2}' | xargs kill 2>/dev/null
-nohup /etc/s-box/cloudflared tunnel --url http://localhost:$(sed 's://.*::g' /etc/s-box/sb.json | jq -r '.inbounds[1].listen_port') --edge-ip-version auto --no-autoupdate --protocol http2 > /etc/s-box/argo.log 2>&1 &
+ps -ef | grep "[l]ocalhost:$(sed 's://.*::g' "$yg_config" | jq -r '.inbounds[1].listen_port')" | awk '{print $2}' | xargs kill 2>/dev/null
+nohup /etc/s-box/cloudflared tunnel --url http://localhost:$(sed 's://.*::g' "$yg_config" | jq -r '.inbounds[1].listen_port') --edge-ip-version auto --no-autoupdate --protocol http2 > /etc/s-box/argo.log 2>&1 &
 sleep 30
 if [[ -n $(curl -sL https://$(cat /etc/s-box/argo.log 2>/dev/null | grep -a trycloudflare.com | awk 'NR==2{print}' | awk -F// '{print $2}' | awk '{print $1}')/ -I | awk 'NR==1 && /404|400|503/') ]]; then
 argo=$(cat /etc/s-box/argo.log 2>/dev/null | grep -a trycloudflare.com | awk 'NR==2{print}' | awk -F// '{print $2}' | awk '{print $1}')
@@ -2492,7 +2512,8 @@ if command -v apk >/dev/null 2>&1; then
 cat > /etc/local.d/alpineargo.start <<'EOF'
 #!/bin/bash
 sleep 10
-nohup /etc/s-box/cloudflared tunnel --url http://localhost:$(sed 's://.*::g' /etc/s-box/sb.json | jq -r '.inbounds[1].listen_port') --edge-ip-version auto --no-autoupdate --protocol http2 > /etc/s-box/argo.log 2>&1 &
+vm_port=$(jq -er '.inbounds[] | select(.type=="vmess") | .listen_port' /etc/s-box/sb.json) || exit 1
+nohup /etc/s-box/cloudflared tunnel --url http://localhost:"$vm_port" --edge-ip-version auto --no-autoupdate --protocol http2 > /etc/s-box/argo.log 2>&1 &
 sleep 10
 printf "9\n1\n" | bash /usr/bin/sb > /dev/null 2>&1
 EOF
@@ -2501,7 +2522,9 @@ rc-update add local default >/dev/null 2>&1
 else
 crontab -l 2>/dev/null > /tmp/crontab.tmp
 sed -i '/url http/d' /tmp/crontab.tmp
-echo '@reboot sleep 10 && /bin/bash -c "nohup /etc/s-box/cloudflared tunnel --url http://localhost:$(sed 's://.*::g' /etc/s-box/sb.json | jq -r '.inbounds[1].listen_port') --edge-ip-version auto --no-autoupdate --protocol http2 > /etc/s-box/argo.log 2>&1 & sleep 10 && printf \"9\n1\n\" | bash /usr/bin/sb > /dev/null 2>&1"' >> /tmp/crontab.tmp
+cat >> /tmp/crontab.tmp <<'YG_ARGO'
+@reboot sleep 10 && /bin/bash -c 'vm_port=$(jq -er '"'"'.inbounds[] | select(.type=="vmess") | .listen_port'"'"' /etc/s-box/sb.json) || exit 1; nohup /etc/s-box/cloudflared tunnel --url http://localhost:"$vm_port" --edge-ip-version auto --no-autoupdate --protocol http2 > /etc/s-box/argo.log 2>&1 & sleep 10 && printf "9\n1\n" | bash /usr/bin/sb > /dev/null 2>&1'
+YG_ARGO
 crontab /tmp/crontab.tmp >/dev/null 2>&1
 rm /tmp/crontab.tmp
 fi
@@ -2509,7 +2532,7 @@ else
 yellow "Argo临时域名验证暂不可用，请稍后再试"
 fi
 elif [ "$menu" = "2" ]; then
-ps -ef | grep "[l]ocalhost:$(sed 's://.*::g' /etc/s-box/sb.json | jq -r '.inbounds[1].listen_port')" | awk '{print $2}' | xargs kill 2>/dev/null
+ps -ef | grep "[l]ocalhost:$(sed 's://.*::g' "$yg_config" | jq -r '.inbounds[1].listen_port')" | awk '{print $2}' | xargs kill 2>/dev/null
 crontab -l 2>/dev/null > /tmp/crontab.tmp
 sed -i '/url http/d' /tmp/crontab.tmp
 crontab /tmp/crontab.tmp >/dev/null 2>&1
@@ -2573,7 +2596,7 @@ import re
 import sys
 
 root, stage = map(Path, sys.argv[1:3])
-sni, mode, port, family = sys.argv[3:]
+sni, mode, port, family, requested, previous = sys.argv[3:]
 
 def fail(reason):
     sys.exit("未应用设置，" + reason)
@@ -2606,8 +2629,52 @@ def render(path, values):
         fail(path.name + " 修改范围不符")
     return result
 
-try:
-    _, active = load(root / "sb.json")
+
+types = ("vless", "vmess", "hysteria2", "tuic", "anytls")
+tags = ("vless-sb", "vmess-sb", "hy2-sb", "tuic5-sb", "anytls-sb")
+
+def filtered(text, mask):
+    obj = json.loads(text)
+    nodes = obj["inbounds"]
+    n = len(nodes)
+    if n not in (4, 5) or [(x["type"], x["tag"]) for x in nodes] != list(zip(types, tags))[:n]:
+        fail("入站顺序或协议不符合甬哥模板")
+    if not re.fullmatch("[01]{5}", mask) or "1" not in mask[:n]:
+        fail("目标内核必须至少保留一个可用入站")
+    if "0" not in mask[:n]:
+        return text
+    obj["inbounds"] = [x for x, bit in zip(nodes, mask) if bit == "1"]
+    return json.dumps(obj, indent=2, ensure_ascii=False) + "\n"
+
+def stage_nodes():
+    full, state, live = (root / name for name in ("sb-full.json", "yg-nodes", "sb.json"))
+    managed = full.exists() or state.exists()
+    if mode == "rebuild" and not managed:
+        fail("缺少节点状态，未生成运行配置")
+    if any(p.is_symlink() for p in (full, state, live)) or not live.is_file():
+        fail("运行配置路径异常")
+    if managed and not (full.is_file() and state.is_file()):
+        fail("节点状态或完整配置缺失，停止以避免误开端口")
+    mask = state.read_text().strip() if managed else "11111"
+    source = full if managed else live
+    text, current = load(source)
+    if managed and mode != "rebuild" and json.loads(filtered(text, mask)) != json.loads(live.read_bytes()):
+        fail("运行配置与保存的设置不一致，请先核对手动变更")
+    if mode == "nodes":
+        if mask != previous:
+            fail("设置已变化，请重新打开菜单")
+        if len(current["inbounds"]) == 4 and requested[4:] != mask[4:]:
+            fail("当前内核没有 AnyTLS")
+        mask = requested
+    elif mode != "rebuild":
+        text = stage_reality(source, current, sni)
+    if managed or mode == "nodes":
+        (stage / full.name).write_bytes(text.encode())
+        (stage / state.name).write_text(mask + "\n")
+        text = filtered(text, mask)
+    (stage / live.name).write_bytes(text.encode())
+
+def stage_reality(source, active, sni):
     entry = active["inbounds"][0]
     tls = entry["tls"]
     target = tls["reality"]["handshake"]
@@ -2630,14 +2697,18 @@ try:
     if len(sni) > 253 or not re.fullmatch(label + r"(?:\." + label + r")+", sni):
         fail("请填写有效的 ASCII 域名")
     values = (sni, host, number)
-    for name in ("sb10.json", "sb11.json", "sb.json"):
+    for name in ("sb10.json", "sb11.json"):
         data = render(root / name, values)
         (stage / name).write_bytes(data.encode())
     if family:
         # 只有跨模板系列切换内核，才替换运行配置中的其他字段。
         if family not in ("10", "11"):
             fail("未知内核系列")
-        (stage / "sb.json").write_bytes((stage / ("sb" + family + ".json")).read_bytes())
+        return (stage / ("sb" + family + ".json")).read_bytes().decode()
+    return render(source, values)
+
+try:
+    stage_nodes()
 except (ValueError, TypeError, KeyError, IndexError, OSError, AttributeError):
     fail("配置结构不兼容或暂存失败，原文件未更改")
 PY_REALITY
@@ -2653,13 +2724,20 @@ yg_download_core(){
     [[ $("$dest/sing-box" version | awk '/^sing-box version /{print $3;exit}') == "$version" ]]
 }
 
+# Bash 3.2 的 EXIT 钩子可能晚于局部变量释放，注册时就转义并固定路径。
+yg_cleanup_on_exit(){
+    local cleanup
+    printf -v cleanup 'rm -rf -- %q' "$1"
+    trap "$cleanup" EXIT
+}
+
 # 事务限定在独立子 shell 内。下载或检查失败时不替换现有文件。
 yg_apply(){
     (
     umask 077
-    local root=/etc/s-box name check version="$4" family="" files="sb10.json sb11.json sb.json"
+    local root=/etc/s-box stage name check version="$4" family="" files="sb10.json sb11.json sb.json"
     stage=$(mktemp -d "$root/.yg-stage.XXXXXXXX") || exit 1
-    trap 'rm -rf -- "$stage"' EXIT
+    yg_cleanup_on_exit "$stage"
     check="$root/sing-box"
     if [[ -n "$version" ]]; then
         yg_download_core "$version" "$stage" || { red "新内核下载或版本核验失败"; exit 1; }
@@ -2668,22 +2746,32 @@ yg_apply(){
         if [[ "$sbnh" == 1.10 && "$version" != 1.10.* ]]; then family=11; fi
         if [[ "$sbnh" != 1.10 && "$version" == 1.10.* ]]; then family=10; fi
     fi
-    yg_stage_reality "$root" "$stage" "$1" "$2" "$3" "$family" || exit 1
+    if [[ "$2" == nodes ]]; then files=sb.json; fi
+    yg_stage_reality "$root" "$stage" "$1" "$2" "$3" "$family" "${5-}" "${6-}" || exit 1
+    if [[ -f "$stage/yg-nodes" ]]; then files="sb-full.json yg-nodes $files"; fi
     "$check" check -c "$stage/sb.json" >/dev/null 2>&1 || { red "内核校验配置失败，未改动原文件"; exit 1; }
     mkdir "$stage/before" || exit 1
     for name in $files; do
-        cp -p "$root/$name" "$stage/before/$name" || exit 1
+        if [[ -f "$root/$name" ]]; then
+            cp -p "$root/$name" "$stage/before/$name" || exit 1
+        elif [[ "$name" != sb-full.json && "$name" != yg-nodes ]]; then
+            exit 1
+        fi
     done
     yg_restore(){
         trap '' HUP INT TERM
         for name in $files; do
-            mv -f "$stage/before/$name" "$root/$name" || {
+            if [[ -f "$stage/before/$name" ]]; then
+                mv -f "$stage/before/$name" "$root/$name"
+            else
+                rm -f -- "$root/$name"
+            fi || {
                 trap - EXIT
                 red "恢复失败，请保留并检查 $stage/before"
                 exit 1
             }
         done
-        if restartsb; then
+        if restartsb prepared; then
             red "变更失败，已恢复原文件并重启"
         else
             red "已恢复原文件，原服务重启失败，请检查"
@@ -2694,7 +2782,7 @@ yg_apply(){
     for name in $files; do
         mv -f "$stage/$name" "$root/$name" || yg_restore
     done
-    restartsb || yg_restore
+    restartsb prepared || yg_restore
     trap - HUP INT TERM
     )
 }
@@ -2714,18 +2802,148 @@ yg_edit_reality(){
     sbshare >/dev/null 2>&1 || yellow "分享信息刷新失败，请检查菜单 9"
     blue "REALITY 配置已同步到运行文件和两个模板"
 }
+# BEGIN fork-nodes
+yg_node_menu(){
+    local original="$yg_mask" pending="$yg_mask" input i flag status ports count
+    local labels=("VLESS REALITY" "VMess WS / Argo" "Hysteria2" "TUIC v5" "AnyTLS")
+    command -v python3 >/dev/null || { red "节点开关需要 Python 3"; return 1; }
+    ports=$(jq -er '.inbounds[] | .listen_port | if type == "number" then . else error("端口异常") end' "$yg_config") || return 1
+    local -a numbers
+    read -r -a numbers <<< "$(echo "$ports" | tr '\n' ' ')"
+    count=${#numbers[@]}
+    [[ "$count" == 4 || "$count" == 5 ]] || { red "请先核对入站模板"; return 1; }
+    while true; do
+        green "节点开关（预览）　输入编号逐个切换，S 保存，0 取消"
+        for ((i=0; i<count; i++)); do
+            [[ "${pending:i:1}" == 1 ]] && status=启用 || status=关闭
+            printf '%d　%s　%s　端口 %s\n' "$((i+1))" "$status" "${labels[i]}" "${numbers[i]}"
+        done
+        read -r -p "请选择：" input || return 1
+        case "$input" in
+            0|"") return 0 ;;
+            [1-5])
+                (( input <= count )) || { yellow "当前版本没有此节点"; continue; }
+                i=$((input-1))
+                flag=$((1-${pending:i:1}))
+                pending="${pending:0:i}$flag${pending:i+1}"
+                ;;
+            s|S)
+                [[ "$pending" != "$original" ]] || { yellow "设置未变"; return 0; }
+                [[ "${pending:0:count}" == *1* ]] || { yellow "至少保留一个节点"; continue; }
+                if [[ "${pending:0:2}" != 11 ]] && yg_legacy_argo; then
+                    red "旧临时 Argo 自启任务依赖入站顺序，请先在 3 → 3 处理临时隧道"
+                    return 1
+                fi
+                yellow "将重启 sing-box，所有代理连接会短暂中断。不修改防火墙、转发规则和 Argo 服务。"
+                read -r -p "确认应用？[y/N] " input || return 1
+                [[ "$input" == [yY] ]] || return 0
+                yg_apply "" nodes "" "" "$pending" "$original" || return 1
+                yg_load_nodes || return 1
+                green "节点设置已保存，已重启 sing-box"
+                sbshare >/dev/null 2>&1 || yellow "本地分享刷新失败，请检查菜单 9，旧订阅可能尚未更新"
+                return 0 ;;
+            *) yellow "请输入节点编号、S 或 0" ;;
+        esac
+    done
+}
+
+yg_legacy_argo(){
+    local pattern='cloudflared.*localhost:.*inbounds\[1\]'
+    grep -q "$pattern" /etc/local.d/alpineargo.start 2>/dev/null ||
+        crontab -l 2>/dev/null | grep -q "$pattern"
+}
+
+# 旧菜单按固定行号修改完整文件，先生成并校验精简配置再重启。
+yg_rebuild(){
+    (
+    umask 077
+    local root=/etc/s-box stage
+    stage=$(mktemp -d "$root/.yg-rebuild.XXXXXXXX") || exit 1
+    yg_cleanup_on_exit "$stage"
+    yg_stage_reality "$root" "$stage" "" rebuild "" "" "" "" || exit 1
+    "$root/sing-box" check -c "$stage/sb.json" >/dev/null 2>&1 || exit 1
+    mv -f "$stage/sb.json" "$root/sb.json"
+    )
+}
+# 仅处理本脚本生成的两种客户端模板，过滤节点和组内引用。
+yg_filter_clients(){
+    python3 -I -B - "$1" "$yg_mask" <<'PY_CLIENT'
+import json
+import re
+import sys
+from pathlib import Path
+
+folder = Path(sys.argv[1])
+protocols = ("vless", "vmess", "hysteria2", "tuic", "anytls")
+off = {p for p, bit in zip(protocols, sys.argv[2]) if bit == "0"}
+try:
+    path = folder / "sbox.json"
+    client = json.loads(path.read_text())
+    entries = client["outbounds"]
+    excluded = {x["tag"] for x in entries if x["type"] in off}
+    kept = [x for x in entries if x["tag"] not in excluded]
+    enabled = {x["type"] for x in kept} & set(protocols)
+    if not enabled:
+        raise ValueError()
+    for node in kept:
+        if node["type"] in ("selector", "urltest"):
+            node["outbounds"] = [tag for tag in node["outbounds"] if tag not in excluded]
+            if not node["outbounds"] or node.get("default") in excluded:
+                raise ValueError()
+    client["outbounds"] = kept
+    path.write_text(json.dumps(client, ensure_ascii=False, indent=2) + "\n")
+
+    path = folder / "clmi.yaml"
+    prefix, body = path.read_text().split("\nproxies:\n")
+    proxies, groups = body.split("\nproxy-groups:\n")
+    keep, removed, found = [], set(), set()
+    for block in re.split(r"(?m)(?=^- name: )", proxies):
+        if not block.strip():
+            continue
+        name = re.match(r"- name: (.+)", block)[1].strip()
+        kind = re.search(r"(?m)^  type: (\w+)", block)[1]
+        if kind in off:
+            removed.add(name)
+        else:
+            found.add(kind)
+            keep.append(block)
+    if found != enabled:
+        raise ValueError()
+    groups = "".join(line for line in groups.splitlines(True)
+                     if not (line.startswith("    - ") and line[6:].strip() in removed))
+    path.write_text(prefix + "\nproxies:\n" + "".join(keep) + "\nproxy-groups:\n" + groups)
+except (OSError, ValueError, TypeError, KeyError, IndexError):
+    sys.exit("客户端模板不兼容，未替换订阅")
+PY_CLIENT
+}
+
+yg_publish_clients(){
+    (
+    umask 077
+    local root=/etc/s-box stage
+    stage=$(mktemp -d "$root/.yg-clients.XXXXXXXX") || exit 1
+    yg_cleanup_on_exit "$stage"
+    sb_client "$stage" || exit 1
+    if [[ "$yg_mask" != 11111 ]]; then
+        yg_filter_clients "$stage" || exit 1
+    fi
+    mv -f "$stage/sbox.json" "$root/sbox.json" &&
+        mv -f "$stage/clmi.yaml" "$root/clmi.yaml"
+    )
+}
+# END fork-nodes
 # END fork-reality
 
 changeym(){
 [ -f /root/ygkkkca/ca.log ] && ymzs="$yellow切换为域名证书：$(cat /root/ygkkkca/ca.log 2>/dev/null)$plain" || ymzs="$yellow未申请域名证书，无法切换$plain"
-vl_na="正在使用的域名：$(sed 's://.*::g' /etc/s-box/sb.json | jq -r '.inbounds[0].tls.server_name')。$yellow可保留当前握手目标，或指定本机 HTTPS 端口$plain"
-tls=$(sed 's://.*::g' /etc/s-box/sb.json | jq -r '.inbounds[1].tls.enabled')
+vl_na="正在使用的域名：$(sed 's://.*::g' "$yg_config" | jq -r '.inbounds[0].tls.server_name')。$yellow可保留当前握手目标，或指定本机 HTTPS 端口$plain"
+tls=$(sed 's://.*::g' "$yg_config" | jq -r '.inbounds[1].tls.enabled')
 [[ "$tls" = "false" ]] && vm_na="当前已关闭TLS。$ymzs ${yellow}将开启TLS，Argo隧道将不支持开启${plain}" || vm_na="正在使用的域名证书：$(cat /root/ygkkkca/ca.log 2>/dev/null)。$yellow切换为关闭TLS，Argo隧道将可用$plain"
-hy2_sniname=$(sed 's://.*::g' /etc/s-box/sb.json | jq -r '.inbounds[2].tls.key_path')
+hy2_sniname=$(sed 's://.*::g' "$yg_config" | jq -r '.inbounds[2].tls.key_path')
 [[ "$hy2_sniname" = '/etc/s-box/private.key' ]] && hy2_na="正在使用自签bing证书。$ymzs" || hy2_na="正在使用的域名证书：$(cat /root/ygkkkca/ca.log 2>/dev/null)。$yellow切换为自签bing证书$plain"
-tu5_sniname=$(sed 's://.*::g' /etc/s-box/sb.json | jq -r '.inbounds[3].tls.key_path')
+tu5_sniname=$(sed 's://.*::g' "$yg_config" | jq -r '.inbounds[3].tls.key_path')
 [[ "$tu5_sniname" = '/etc/s-box/private.key' ]] && tu5_na="正在使用自签bing证书。$ymzs" || tu5_na="正在使用的域名证书：$(cat /root/ygkkkca/ca.log 2>/dev/null)。$yellow切换为自签bing证书$plain"
-an_sniname=$(sed 's://.*::g' /etc/s-box/sb.json | jq -r '.inbounds[4].tls.key_path')
+an_sniname=$(sed 's://.*::g' "$yg_config" | jq -r '.inbounds[4].tls.key_path')
 [[ "$an_sniname" = '/etc/s-box/private.key' ]] && an_na="正在使用自签bing证书。$ymzs" || an_na="正在使用的域名证书：$(cat /root/ygkkkca/ca.log 2>/dev/null)。$yellow切换为自签bing证书$plain"
 echo
 green "请选择要切换证书模式的协议"
@@ -2746,12 +2964,12 @@ if [ "$menu" = "1" ]; then
 yg_edit_reality || return 1
 elif [ "$menu" = "2" ]; then
 if [ -f /root/ygkkkca/ca.log ]; then
-a=$(sed 's://.*::g' /etc/s-box/sb.json | jq -r '.inbounds[1].tls.enabled')
+a=$(sed 's://.*::g' "$yg_config" | jq -r '.inbounds[1].tls.enabled')
 [ "$a" = "true" ] && a_a=false || a_a=true
-b=$(sed 's://.*::g' /etc/s-box/sb.json | jq -r '.inbounds[1].tls.server_name')
+b=$(sed 's://.*::g' "$yg_config" | jq -r '.inbounds[1].tls.server_name')
 [ "$b" = "www.bing.com" ] && b_b=$(cat /root/ygkkkca/ca.log) || b_b=$(cat /root/ygkkkca/ca.log)
-c=$(sed 's://.*::g' /etc/s-box/sb.json | jq -r '.inbounds[1].tls.certificate_path')
-d=$(sed 's://.*::g' /etc/s-box/sb.json | jq -r '.inbounds[1].tls.key_path')
+c=$(sed 's://.*::g' "$yg_config" | jq -r '.inbounds[1].tls.certificate_path')
+d=$(sed 's://.*::g' "$yg_config" | jq -r '.inbounds[1].tls.key_path')
 if [ "$d" = '/etc/s-box/private.key' ]; then
 c_c='/root/ygkkkca/cert.crt'
 d_d='/root/ygkkkca/private.key'
@@ -2766,8 +2984,8 @@ echo $sbfiles | xargs -n1 sed -i "58s#$d#$d_d#"
 restartsb && sbshare > /dev/null 2>&1
 blue "vmess-ws协议域名证书更换完毕"
 echo
-tls=$(sed 's://.*::g' /etc/s-box/sb.json | jq -r '.inbounds[1].tls.enabled')
-vm_port=$(sed 's://.*::g' /etc/s-box/sb.json | jq -r '.inbounds[1].listen_port')
+tls=$(sed 's://.*::g' "$yg_config" | jq -r '.inbounds[1].tls.enabled')
+vm_port=$(sed 's://.*::g' "$yg_config" | jq -r '.inbounds[1].listen_port')
 blue "当前Vmess-ws(tls)的端口：$vm_port"
 [[ "$tls" = "false" ]] && blue "切记：可进入主菜单选项4-2，将Vmess-ws端口更改为任意7个80系端口(80、8080、8880、2052、2082、2086、2095)，可实现CDN优选IP" || blue "切记：可进入主菜单选项4-2，将Vmess-ws-tls端口更改为任意6个443系的端口(443、8443、2053、2083、2087、2096)，可实现CDN优选IP"
 echo
@@ -2776,8 +2994,8 @@ red "当前未申请域名证书，不可切换。主菜单选择12，执行Acme
 fi
 elif [ "$menu" = "3" ]; then
 if [ -f /root/ygkkkca/ca.log ]; then
-c=$(sed 's://.*::g' /etc/s-box/sb.json | jq -r '.inbounds[2].tls.certificate_path')
-d=$(sed 's://.*::g' /etc/s-box/sb.json | jq -r '.inbounds[2].tls.key_path')
+c=$(sed 's://.*::g' "$yg_config" | jq -r '.inbounds[2].tls.certificate_path')
+d=$(sed 's://.*::g' "$yg_config" | jq -r '.inbounds[2].tls.key_path')
 if [ "$d" = '/etc/s-box/private.key' ]; then
 c_c='/root/ygkkkca/cert.crt'
 d_d='/root/ygkkkca/private.key'
@@ -2794,8 +3012,8 @@ red "当前未申请域名证书，不可切换。主菜单选择12，执行Acme
 fi
 elif [ "$menu" = "4" ]; then
 if [ -f /root/ygkkkca/ca.log ]; then
-c=$(sed 's://.*::g' /etc/s-box/sb.json | jq -r '.inbounds[3].tls.certificate_path')
-d=$(sed 's://.*::g' /etc/s-box/sb.json | jq -r '.inbounds[3].tls.key_path')
+c=$(sed 's://.*::g' "$yg_config" | jq -r '.inbounds[3].tls.certificate_path')
+d=$(sed 's://.*::g' "$yg_config" | jq -r '.inbounds[3].tls.key_path')
 if [ "$d" = '/etc/s-box/private.key' ]; then
 c_c='/root/ygkkkca/cert.crt'
 d_d='/root/ygkkkca/private.key'
@@ -2812,8 +3030,8 @@ red "当前未申请域名证书，不可切换。主菜单选择12，执行Acme
 fi
 elif [ "$menu" = "5" ]; then
 if [ -f /root/ygkkkca/ca.log ]; then
-c=$(sed 's://.*::g' /etc/s-box/sb.json | jq -r '.inbounds[4].tls.certificate_path')
-d=$(sed 's://.*::g' /etc/s-box/sb.json | jq -r '.inbounds[4].tls.key_path')
+c=$(sed 's://.*::g' "$yg_config" | jq -r '.inbounds[4].tls.certificate_path')
+d=$(sed 's://.*::g' "$yg_config" | jq -r '.inbounds[4].tls.key_path')
 if [ "$d" = '/etc/s-box/private.key' ]; then
 c_c='/root/ygkkkca/cert.crt'
 d_d='/root/ygkkkca/private.key'
@@ -2834,11 +3052,11 @@ fi
 }
 
 allports(){
-vl_port=$(sed 's://.*::g' /etc/s-box/sb.json | jq -r '.inbounds[0].listen_port')
-vm_port=$(sed 's://.*::g' /etc/s-box/sb.json | jq -r '.inbounds[1].listen_port')
-hy2_port=$(sed 's://.*::g' /etc/s-box/sb.json | jq -r '.inbounds[2].listen_port')
-tu5_port=$(sed 's://.*::g' /etc/s-box/sb.json | jq -r '.inbounds[3].listen_port')
-an_port=$(sed 's://.*::g' /etc/s-box/sb.json | jq -r '.inbounds[4].listen_port')
+vl_port=$(sed 's://.*::g' "$yg_config" | jq -r '.inbounds[0].listen_port')
+vm_port=$(sed 's://.*::g' "$yg_config" | jq -r '.inbounds[1].listen_port')
+hy2_port=$(sed 's://.*::g' "$yg_config" | jq -r '.inbounds[2].listen_port')
+tu5_port=$(sed 's://.*::g' "$yg_config" | jq -r '.inbounds[3].listen_port')
+an_port=$(sed 's://.*::g' "$yg_config" | jq -r '.inbounds[4].listen_port')
 hy2_ports=$(iptables -t nat -nL --line 2>/dev/null | grep -w "$hy2_port" | awk '{print $8}' | sed 's/dpts://; s/dpt://' | tr '\n' ',' | sed 's/,$//')
 tu5_ports=$(iptables -t nat -nL --line 2>/dev/null | grep -w "$tu5_port" | awk '{print $8}' | sed 's/dpts://; s/dpt://' | tr '\n' ',' | sed 's/,$//')
 [[ -n $hy2_ports ]] && hy2zfport="$hy2_ports" || hy2zfport="未添加"
@@ -2935,7 +3153,7 @@ vmport
 echo $sbfiles | xargs -n1 sed -i "41s/$vm_port/$port_vm_ws/"
 restartsb && sbshare > /dev/null 2>&1
 blue "Vmess-ws端口更改完成"
-tls=$(sed 's://.*::g' /etc/s-box/sb.json | jq -r '.inbounds[1].tls.enabled')
+tls=$(sed 's://.*::g' "$yg_config" | jq -r '.inbounds[1].tls.enabled')
 if [[ "$tls" = "false" ]]; then
 blue "切记：如果Argo使用中，临时隧道必须重置，固定隧道的CF设置界面端口必须修改为$port_vm_ws"
 else
@@ -2965,7 +3183,7 @@ green "1：添加Hysteria2范围端口"
 green "2：添加Hysteria2单端口"
 green "0：返回上层"
 readp "请选择【0-2】：" menu
-port=$(sed 's://.*::g' /etc/s-box/sb.json | jq -r '.inbounds[2].listen_port')
+port=$(sed 's://.*::g' "$yg_config" | jq -r '.inbounds[2].listen_port')
 if [ "$menu" = "1" ]; then
 fports && sbshare > /dev/null 2>&1 && changeport
 elif [ "$menu" = "2" ]; then
@@ -3006,7 +3224,7 @@ green "1：添加Tuic5范围端口"
 green "2：添加Tuic5单端口"
 green "0：返回上层"
 readp "请选择【0-2】：" menu
-port=$(sed 's://.*::g' /etc/s-box/sb.json | jq -r '.inbounds[3].listen_port')
+port=$(sed 's://.*::g' "$yg_config" | jq -r '.inbounds[3].listen_port')
 if [ "$menu" = "1" ]; then
 fports && sbshare > /dev/null 2>&1 && changeport
 elif [ "$menu" = "2" ]; then
@@ -3030,8 +3248,8 @@ fi
 
 changeuuid(){
 echo
-olduuid=$(sed 's://.*::g' /etc/s-box/sb.json | jq -r '.inbounds[0].users[0].uuid')
-oldvmpath=$(sed 's://.*::g' /etc/s-box/sb.json | jq -r '.inbounds[1].transport.path')
+olduuid=$(sed 's://.*::g' "$yg_config" | jq -r '.inbounds[0].users[0].uuid')
+oldvmpath=$(sed 's://.*::g' "$yg_config" | jq -r '.inbounds[1].transport.path')
 green "全协议的uuid (密码)：$olduuid"
 green "Vmess的path路径：$oldvmpath"
 echo
@@ -3049,7 +3267,7 @@ fi
 echo $sbfiles | xargs -n1 sed -i "s/$olduuid/$uuid/g"
 restartsb && sbshare > /dev/null 2>&1
 blue "已确认uuid (密码)：${uuid}" 
-blue "已确认Vmess的path路径：$(sed 's://.*::g' /etc/s-box/sb.json | jq -r '.inbounds[1].transport.path')"
+blue "已确认Vmess的path路径：$(sed 's://.*::g' "$yg_config" | jq -r '.inbounds[1].transport.path')"
 elif [ "$menu" = "2" ]; then
 readp "输入Vmess的path路径，回车表示不变：" menu
 if [ -z "$menu" ]; then
@@ -3059,7 +3277,7 @@ vmpath=$menu
 echo $sbfiles | xargs -n1 sed -i "50s#$oldvmpath#$vmpath#g"
 restartsb && sbshare > /dev/null 2>&1
 fi
-blue "已确认Vmess的path路径：$(sed 's://.*::g' /etc/s-box/sb.json | jq -r '.inbounds[1].transport.path')"
+blue "已确认Vmess的path路径：$(sed 's://.*::g' "$yg_config" | jq -r '.inbounds[1].transport.path')"
 else
 changeserv
 fi
@@ -3069,9 +3287,9 @@ changeip(){
 if [[ "$sbnh" == "1.10" ]]; then
 v4v6
 chip(){
-rpip=$(sed 's://.*::g' /etc/s-box/sb.json | jq -r '.outbounds[0].domain_strategy')
+rpip=$(sed 's://.*::g' "$yg_config" | jq -r '.outbounds[0].domain_strategy')
 sed -i "111s/$rpip/$rrpip/g" /etc/s-box/sb10.json
-cp /etc/s-box/sb10.json /etc/s-box/sb.json
+cp /etc/s-box/sb10.json "$yg_config"
 restartsb
 }
 readp "1. IPV4优先\n2. IPV6优先\n3. 仅IPV4\n4. 仅IPV6\n请选择：" choose
@@ -3211,7 +3429,7 @@ fi
 tgnotice(){
 if [[ -f /etc/s-box/sbtg.sh ]]; then
 green "请稍等5秒，TG机器人准备推送……"
-sbshare > /dev/null 2>&1
+sbshare > /dev/null 2>&1 || { red "订阅刷新失败，未推送"; return 1; }
 bash /etc/s-box/sbtg.sh
 else
 yellow "未设置TG通知功能"
@@ -3223,7 +3441,7 @@ changeserv(){
 sbactive
 echo
 green "Sing-box配置变更选择如下:"
-readp "1：设置 REALITY 域名与握手目标、切换自签证书与Acme域名证书、开关TLS\n2：更换全协议UUID(密码)、Vmess-Path路径\n3：设置Argo临时隧道、固定隧道\n4：切换IPV4或IPV6的代理优先级 (仅 1.10.7 内核可用)\n5：设置Telegram推送节点通知\n6：更换Warp-wireguard出站账户\n7：设置Gitlab订阅分享链接\n8：设置本地IP订阅分享链接\n9：设置所有Vmess节点的CDN优选地址\n0：返回上层\n请选择【0-9】：" menu
+readp "1：设置 REALITY 域名与握手目标、切换自签证书与Acme域名证书、开关TLS\n2：更换全协议UUID(密码)、Vmess-Path路径\n3：设置Argo临时隧道、固定隧道\n4：切换IPV4或IPV6的代理优先级 (仅 1.10.7 内核可用)\n5：设置Telegram推送节点通知\n6：更换Warp-wireguard出站账户\n7：设置Gitlab订阅分享链接\n8：设置本地IP订阅分享链接\n9：设置所有Vmess节点的CDN优选地址\n10：节点开关（启用或关闭各协议）\n0：返回上层\n请选择【0-10】：" menu
 if [ "$menu" = "1" ];then
 changeym
 elif [ "$menu" = "2" ];then
@@ -3242,6 +3460,8 @@ elif [ "$menu" = "8" ];then
 ipsub
 elif [ "$menu" = "9" ];then
 vmesscfadd
+elif [ "$menu" = "10" ];then
+yg_node_menu
 else 
 sb
 fi
@@ -3252,7 +3472,7 @@ subtokenipsub(){
 echo
 readp "输入订阅链接路径密码（回车表示使用当前UUID）：" menu
 if [ -z "$menu" ]; then
-subtoken="$(sed 's://.*::g' /etc/s-box/sb.json | jq -r '.inbounds[0].users[0].uuid')"
+subtoken="$(sed 's://.*::g' "$yg_config" | jq -r '.inbounds[0].users[0].uuid')"
 else
 subtoken="$menu"
 fi
@@ -3531,17 +3751,17 @@ blue "reserved值：$res"
 changewg(){
 [[ "$sbnh" == "1.10" ]] && num=10 || num=11
 if [[ "$sbnh" == "1.10" ]]; then
-wgipv6=$(sed 's://.*::g' /etc/s-box/sb.json | jq -r '.outbounds[] | select(.type == "wireguard") | .local_address[1] | split("/")[0]')
-wgprkey=$(sed 's://.*::g' /etc/s-box/sb.json | jq -r '.outbounds[] | select(.type == "wireguard") | .private_key')
-wgres=$(sed -n '165s/.*\[\(.*\)\].*/\1/p' /etc/s-box/sb.json)
-wgip=$(sed 's://.*::g' /etc/s-box/sb.json | jq -r '.outbounds[] | select(.type == "wireguard") | .server')
-wgpo=$(sed 's://.*::g' /etc/s-box/sb.json | jq -r '.outbounds[] | select(.type == "wireguard") | .server_port')
+wgipv6=$(sed 's://.*::g' "$yg_config" | jq -r '.outbounds[] | select(.type == "wireguard") | .local_address[1] | split("/")[0]')
+wgprkey=$(sed 's://.*::g' "$yg_config" | jq -r '.outbounds[] | select(.type == "wireguard") | .private_key')
+wgres=$(sed -n '165s/.*\[\(.*\)\].*/\1/p' "$yg_config")
+wgip=$(sed 's://.*::g' "$yg_config" | jq -r '.outbounds[] | select(.type == "wireguard") | .server')
+wgpo=$(sed 's://.*::g' "$yg_config" | jq -r '.outbounds[] | select(.type == "wireguard") | .server_port')
 else
-wgipv6=$(sed 's://.*::g' /etc/s-box/sb.json | jq -r '.endpoints[] | .address[1] | split("/")[0]')
-wgprkey=$(sed 's://.*::g' /etc/s-box/sb.json | jq -r '.endpoints[] | .private_key')
-wgres=$(sed -n '142s/.*\[\(.*\)\].*/\1/p' /etc/s-box/sb.json)
-wgip=$(sed 's://.*::g' /etc/s-box/sb.json | jq -r '.endpoints[] | .peers[].address')
-wgpo=$(sed 's://.*::g' /etc/s-box/sb.json | jq -r '.endpoints[] | .peers[].port')
+wgipv6=$(sed 's://.*::g' "$yg_config" | jq -r '.endpoints[] | .address[1] | split("/")[0]')
+wgprkey=$(sed 's://.*::g' "$yg_config" | jq -r '.endpoints[] | .private_key')
+wgres=$(sed -n '142s/.*\[\(.*\)\].*/\1/p' "$yg_config")
+wgip=$(sed 's://.*::g' "$yg_config" | jq -r '.endpoints[] | .peers[].address')
+wgpo=$(sed 's://.*::g' "$yg_config" | jq -r '.endpoints[] | .peers[].port')
 fi
 echo
 green "当前warp-wireguard可更换的参数如下："
@@ -3569,8 +3789,7 @@ menu=0,0,0
 fi
 sed -i "165s/$wgres/$menu/g" /etc/s-box/sb10.json
 sed -i "142s/$wgres/$menu/g" /etc/s-box/sb11.json
-rm -rf /etc/s-box/sb.json
-cp /etc/s-box/sb${num}.json /etc/s-box/sb.json
+cp /etc/s-box/sb${num}.json "$yg_config"
 restartsb
 green "设置结束"
 else
@@ -3602,8 +3821,8 @@ vps_ipv4="当前IP：$v4"
 vps_ipv6='无本地IPV6，黑名单模式'
 fi
 unset swg4 swd4 swd6 swg6 ssd4 ssg4 ssd6 ssg6 sad4 sag4 sad6 sag6
-wd4=$(sed 's://.*::g' /etc/s-box/sb.json | jq -r '.route.rules[1].domain_suffix | join(" ")')
-wg4=$(sed 's://.*::g' /etc/s-box/sb.json | jq -r '.route.rules[1].geosite | join(" ")' 2>/dev/null)
+wd4=$(sed 's://.*::g' "$yg_config" | jq -r '.route.rules[1].domain_suffix | join(" ")')
+wg4=$(sed 's://.*::g' "$yg_config" | jq -r '.route.rules[1].geosite | join(" ")' 2>/dev/null)
 if [[ "$wd4" == "yg_kkk" && ("$wg4" == "yg_kkk" || -z "$wg4") ]]; then
 wfl4="${yellow}【warp出站IPV4可用】未分流${plain}"
 else
@@ -3616,8 +3835,8 @@ fi
 wfl4="${yellow}【warp出站IPV4可用】已分流：$swd4$swg4${plain} "
 fi
 
-wd6=$(sed 's://.*::g' /etc/s-box/sb.json | jq -r '.route.rules[2].domain_suffix | join(" ")')
-wg6=$(sed 's://.*::g' /etc/s-box/sb.json | jq -r '.route.rules[2].geosite | join(" ")' 2>/dev/null)
+wd6=$(sed 's://.*::g' "$yg_config" | jq -r '.route.rules[2].domain_suffix | join(" ")')
+wg6=$(sed 's://.*::g' "$yg_config" | jq -r '.route.rules[2].geosite | join(" ")' 2>/dev/null)
 if [[ "$wd6" == "yg_kkk" && ("$wg6" == "yg_kkk"|| -z "$wg6") ]]; then
 wfl6="${yellow}【warp出站IPV6自测】未分流${plain}"
 else
@@ -3630,8 +3849,8 @@ fi
 wfl6="${yellow}【warp出站IPV6自测】已分流：$swd6$swg6${plain} "
 fi
 
-sd4=$(sed 's://.*::g' /etc/s-box/sb.json | jq -r '.route.rules[3].domain_suffix | join(" ")')
-sg4=$(sed 's://.*::g' /etc/s-box/sb.json | jq -r '.route.rules[3].geosite | join(" ")' 2>/dev/null)
+sd4=$(sed 's://.*::g' "$yg_config" | jq -r '.route.rules[3].domain_suffix | join(" ")')
+sg4=$(sed 's://.*::g' "$yg_config" | jq -r '.route.rules[3].geosite | join(" ")' 2>/dev/null)
 if [[ "$sd4" == "yg_kkk" && ("$sg4" == "yg_kkk" || -z "$sg4") ]]; then
 sfl4="${yellow}【$warp_s4_ip】未分流${plain}"
 else
@@ -3644,8 +3863,8 @@ fi
 sfl4="${yellow}【$warp_s4_ip】已分流：$ssd4$ssg4${plain} "
 fi
 
-sd6=$(sed 's://.*::g' /etc/s-box/sb.json | jq -r '.route.rules[4].domain_suffix | join(" ")')
-sg6=$(sed 's://.*::g' /etc/s-box/sb.json | jq -r '.route.rules[4].geosite | join(" ")' 2>/dev/null)
+sd6=$(sed 's://.*::g' "$yg_config" | jq -r '.route.rules[4].domain_suffix | join(" ")')
+sg6=$(sed 's://.*::g' "$yg_config" | jq -r '.route.rules[4].geosite | join(" ")' 2>/dev/null)
 if [[ "$sd6" == "yg_kkk" && ("$sg6" == "yg_kkk" || -z "$sg6") ]]; then
 sfl6="${yellow}【$warp_s6_ip】未分流${plain}"
 else
@@ -3658,8 +3877,8 @@ fi
 sfl6="${yellow}【$warp_s6_ip】已分流：$ssd6$ssg6${plain} "
 fi
 
-ad4=$(sed 's://.*::g' /etc/s-box/sb.json | jq -r '.route.rules[5].domain_suffix | join(" ")' 2>/dev/null)
-ag4=$(sed 's://.*::g' /etc/s-box/sb.json | jq -r '.route.rules[5].geosite | join(" ")' 2>/dev/null)
+ad4=$(sed 's://.*::g' "$yg_config" | jq -r '.route.rules[5].domain_suffix | join(" ")' 2>/dev/null)
+ag4=$(sed 's://.*::g' "$yg_config" | jq -r '.route.rules[5].geosite | join(" ")' 2>/dev/null)
 if [[ ("$ad4" == "yg_kkk" || -z "$ad4") && ("$ag4" == "yg_kkk" || -z "$ag4") ]]; then
 adfl4="${yellow}【$vps_ipv4】未分流${plain}" 
 else
@@ -3672,8 +3891,8 @@ fi
 adfl4="${yellow}【$vps_ipv4】已分流：$sad4$sag4${plain} "
 fi
 
-ad6=$(sed 's://.*::g' /etc/s-box/sb.json | jq -r '.route.rules[6].domain_suffix | join(" ")' 2>/dev/null)
-ag6=$(sed 's://.*::g' /etc/s-box/sb.json | jq -r '.route.rules[6].geosite | join(" ")' 2>/dev/null)
+ad6=$(sed 's://.*::g' "$yg_config" | jq -r '.route.rules[6].domain_suffix | join(" ")' 2>/dev/null)
+ag6=$(sed 's://.*::g' "$yg_config" | jq -r '.route.rules[6].geosite | join(" ")' 2>/dev/null)
 if [[ ("$ad6" == "yg_kkk" || -z "$ad6") && ("$ag6" == "yg_kkk" || -z "$ag6") ]]; then
 adfl6="${yellow}【$vps_ipv6】未分流${plain}" 
 else
@@ -3731,7 +3950,7 @@ else
 w4flym="$(echo "$w4flym" | sed 's/ /","/g')"
 w4flym="\"$w4flym\""
 fi
-sed -i "184s/.*/$w4flym/" /etc/s-box/sb.json /etc/s-box/sb10.json
+sed -i "184s/.*/$w4flym/" "$yg_config" /etc/s-box/sb10.json
 restartsb
 changef
 elif [ "$menu" = "2" ]; then
@@ -3742,7 +3961,7 @@ else
 w4flym="$(echo "$w4flym" | sed 's/ /","/g')"
 w4flym="\"$w4flym\""
 fi
-sed -i "187s/.*/$w4flym/" /etc/s-box/sb.json /etc/s-box/sb10.json
+sed -i "187s/.*/$w4flym/" "$yg_config" /etc/s-box/sb10.json
 restartsb
 changef
 else
@@ -3765,7 +3984,7 @@ fi
 sed -i "193s/.*/$w6flym/" /etc/s-box/sb10.json
 sed -i "184s/.*/$w6flym/" /etc/s-box/sb11.json
 sed -i "196s/.*/$w6flym/" /etc/s-box/sb11.json
-cp /etc/s-box/sb${num}.json /etc/s-box/sb.json
+cp /etc/s-box/sb${num}.json "$yg_config"
 restartsb
 changef
 elif [ "$menu" = "2" ]; then
@@ -3777,7 +3996,7 @@ else
 w6flym="$(echo "$w6flym" | sed 's/ /","/g')"
 w6flym="\"$w6flym\""
 fi
-sed -i "196s/.*/$w6flym/" /etc/s-box/sb.json /etc/s-box/sb10.json
+sed -i "196s/.*/$w6flym/" "$yg_config" /etc/s-box/sb10.json
 restartsb
 changef
 else
@@ -3800,7 +4019,7 @@ fi
 sed -i "202s/.*/$s4flym/" /etc/s-box/sb10.json
 sed -i "177s/.*/$s4flym/" /etc/s-box/sb11.json
 sed -i "190s/.*/$s4flym/" /etc/s-box/sb11.json
-cp /etc/s-box/sb${num}.json /etc/s-box/sb.json
+cp /etc/s-box/sb${num}.json "$yg_config"
 restartsb
 changef
 elif [ "$menu" = "2" ]; then
@@ -3812,7 +4031,7 @@ else
 s4flym="$(echo "$s4flym" | sed 's/ /","/g')"
 s4flym="\"$s4flym\""
 fi
-sed -i "205s/.*/$s4flym/" /etc/s-box/sb.json /etc/s-box/sb10.json
+sed -i "205s/.*/$s4flym/" "$yg_config" /etc/s-box/sb10.json
 restartsb
 changef
 else
@@ -3833,7 +4052,7 @@ else
 s6flym="$(echo "$s6flym" | sed 's/ /","/g')"
 s6flym="\"$s6flym\""
 fi
-sed -i "211s/.*/$s6flym/" /etc/s-box/sb.json /etc/s-box/sb10.json
+sed -i "211s/.*/$s6flym/" "$yg_config" /etc/s-box/sb10.json
 restartsb
 changef
 elif [ "$menu" = "2" ]; then
@@ -3844,7 +4063,7 @@ else
 s6flym="$(echo "$s6flym" | sed 's/ /","/g')"
 s6flym="\"$s6flym\""
 fi
-sed -i "214s/.*/$s6flym/" /etc/s-box/sb.json /etc/s-box/sb10.json
+sed -i "214s/.*/$s6flym/" "$yg_config" /etc/s-box/sb10.json
 restartsb
 changef
 else
@@ -3865,7 +4084,7 @@ else
 ad4flym="$(echo "$ad4flym" | sed 's/ /","/g')"
 ad4flym="\"$ad4flym\""
 fi
-sed -i "220s/.*/$ad4flym/" /etc/s-box/sb10.json /etc/s-box/sb.json
+sed -i "220s/.*/$ad4flym/" /etc/s-box/sb10.json "$yg_config"
 restartsb
 changef
 elif [ "$menu" = "2" ]; then
@@ -3877,7 +4096,7 @@ else
 ad4flym="$(echo "$ad4flym" | sed 's/ /","/g')"
 ad4flym="\"$ad4flym\""
 fi
-sed -i "223s/.*/$ad4flym/" /etc/s-box/sb.json /etc/s-box/sb10.json
+sed -i "223s/.*/$ad4flym/" "$yg_config" /etc/s-box/sb10.json
 restartsb
 changef
 else
@@ -3901,7 +4120,7 @@ else
 ad6flym="$(echo "$ad6flym" | sed 's/ /","/g')"
 ad6flym="\"$ad6flym\""
 fi
-sed -i "229s/.*/$ad6flym/" /etc/s-box/sb10.json /etc/s-box/sb.json
+sed -i "229s/.*/$ad6flym/" /etc/s-box/sb10.json "$yg_config"
 restartsb
 changef
 elif [ "$menu" = "2" ]; then
@@ -3913,7 +4132,7 @@ else
 ad6flym="$(echo "$ad6flym" | sed 's/ /","/g')"
 ad6flym="\"$ad6flym\""
 fi
-sed -i "232s/.*/$ad6flym/" /etc/s-box/sb.json /etc/s-box/sb10.json
+sed -i "232s/.*/$ad6flym/" "$yg_config" /etc/s-box/sb10.json
 restartsb
 changef
 else
@@ -3931,6 +4150,9 @@ fi
 }
 
 restartsb(){
+if [[ "${1-}" != prepared && "$yg_config" == /etc/s-box/sb-full.json ]]; then
+    yg_rebuild || { red "节点配置校验失败，未重启，请核对完整配置"; return 1; }
+fi
 if command -v apk >/dev/null 2>&1; then
 rc-service sing-box restart
 else
@@ -3946,7 +4168,7 @@ red "未正常安装Sing-box" && exit
 fi
 readp "1：重启\n2：关闭\n请选择：" menu
 if [ "$menu" = "1" ]; then
-restartsb
+restartsb prepared || return 1
 sbactive
 green "Sing-box服务已重启\n" && sleep 3 && sb
 elif [ "$menu" = "2" ]; then
@@ -3983,7 +4205,7 @@ lnsb(){
 local tmp
 tmp=$(mktemp /usr/bin/.sb-update.XXXXXXXX) || return 1
 if curl -fsSL --retry 2 -o "$tmp" https://raw.githubusercontent.com/Simon-xuan/sing-box-yg/main/sb.sh &&
-   grep -qx '# BEGIN fork-reality' "$tmp" && bash -n "$tmp" &&
+   grep -qx '# BEGIN fork-reality' "$tmp" && grep -qx '# BEGIN fork-nodes' "$tmp" && bash -n "$tmp" &&
    chmod 755 "$tmp" && mv -f "$tmp" /usr/bin/sb; then
     return 0
 fi
@@ -4061,7 +4283,7 @@ systemctl disable "$svc" >/dev/null 2>&1
 done
 rm -rf /etc/systemd/system/{sing-box.service,argo.service}
 fi
-ps -ef | grep "[l]ocalhost:$(sed 's://.*::g' /etc/s-box/sb.json 2>/dev/null | jq -r '.inbounds[1].listen_port')" | awk '{print $2}' | xargs kill 2>/dev/null
+ps -ef | grep "[l]ocalhost:$(sed 's://.*::g' "$yg_config" 2>/dev/null | jq -r '.inbounds[1].listen_port')" | awk '{print $2}' | xargs kill 2>/dev/null
 ps -ef | grep '[s]bwpph' | awk '{print $2}' | xargs kill 2>/dev/null
 kill -15 $(pgrep -f 'websbox' 2>/dev/null) >/dev/null 2>&1
 rm -rf /etc/s-box sbyg_update /usr/bin/sb /root/geoip.db /root/geosite.db /root/warpapi /root/warpip /root/websbox
@@ -4093,8 +4315,12 @@ fi
 
 sbshare(){
 rm -rf /etc/s-box/{jhdy,vl_reality,vm_ws_argols,vm_ws_argogd,vm_ws,vm_ws_tls,hy2,tuic5,an}.txt
-result_vl_vm_hy_tu && resvless && resvmess && reshy2 && restu5
-if [[ "$sbnh" != "1.10" ]]; then
+result_vl_vm_hy_tu || return 1
+[[ "${yg_mask:0:1}" == 1 ]] && resvless
+[[ "${yg_mask:1:1}" == 1 ]] && resvmess
+[[ "${yg_mask:2:1}" == 1 ]] && reshy2
+[[ "${yg_mask:3:1}" == 1 ]] && restu5
+if [[ "$sbnh" != "1.10" && "${yg_mask:4:1}" == 1 ]]; then
 resan
 fi
 cat /etc/s-box/vl_reality.txt 2>/dev/null >> /etc/s-box/jhdy.txt
@@ -4115,7 +4341,7 @@ echo "分享链接"
 echo -e "${yellow}$v2sub${plain}"
 white "~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~"
 echo
-sb_client
+yg_publish_clients
 }
 
 clash_sb_share(){
@@ -4130,7 +4356,7 @@ if [ "$menu" = "1" ]; then
 sbshare
 elif  [ "$menu" = "2" ]; then
 green "请稍等……"
-sbshare > /dev/null 2>&1
+sbshare > /dev/null 2>&1 || { red "订阅刷新失败，未推送"; return 1; }
 white "~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~"
 red "Gitlab订阅链接如下："
 gitlabsubgo
@@ -4178,9 +4404,9 @@ fi
 showprotocol(){
 allports
 sbymfl
-tls=$(sed 's://.*::g' /etc/s-box/sb.json | jq -r '.inbounds[1].tls.enabled')
+tls=$(sed 's://.*::g' "$yg_config" | jq -r '.inbounds[1].tls.enabled')
 if [[ "$tls" = "false" ]]; then
-if ps -ef 2>/dev/null | grep -q '[c]loudflared.*run' || ps -ef 2>/dev/null | grep "[l]ocalhost:$(sed 's://.*::g' /etc/s-box/sb.json | jq -r '.inbounds[1].listen_port')" >/dev/null 2>&1; then
+if ps -ef 2>/dev/null | grep -q '[c]loudflared.*run' || ps -ef 2>/dev/null | grep "[l]ocalhost:$(sed 's://.*::g' "$yg_config" | jq -r '.inbounds[1].listen_port')" >/dev/null 2>&1; then
 vm_zs="TLS关闭"
 argoym="已开启"
 else
@@ -4191,14 +4417,20 @@ else
 vm_zs="TLS开启"
 argoym="不支持开启"
 fi
-hy2_sniname=$(sed 's://.*::g' /etc/s-box/sb.json | jq -r '.inbounds[2].tls.key_path')
+hy2_sniname=$(sed 's://.*::g' "$yg_config" | jq -r '.inbounds[2].tls.key_path')
 [[ "$hy2_sniname" = '/etc/s-box/private.key' ]] && hy2_zs="自签证书" || hy2_zs="域名证书"
-tu5_sniname=$(sed 's://.*::g' /etc/s-box/sb.json | jq -r '.inbounds[3].tls.key_path')
+tu5_sniname=$(sed 's://.*::g' "$yg_config" | jq -r '.inbounds[3].tls.key_path')
 [[ "$tu5_sniname" = '/etc/s-box/private.key' ]] && tu5_zs="自签证书" || tu5_zs="域名证书"
-an_sniname=$(sed 's://.*::g' /etc/s-box/sb.json | jq -r '.inbounds[4].tls.key_path')
+an_sniname=$(sed 's://.*::g' "$yg_config" | jq -r '.inbounds[4].tls.key_path')
 [[ "$an_sniname" = '/etc/s-box/private.key' ]] && an_zs="自签证书" || an_zs="域名证书"
 echo -e "Sing-box节点关键信息、已分流域名情况如下："
-echo -e "🚀【 Vless-reality 】${yellow}端口:$vl_port  Reality域名证书伪装地址：$(sed 's://.*::g' /etc/s-box/sb.json | jq -r '.inbounds[0].tls.server_name')${plain}"
+if [[ "$yg_mask" != 11111 ]]; then
+    yellow "节点开关见 3 → 10，关闭的端口仅保留设置"
+    jq -r --arg mask "$yg_mask" '.inbounds | to_entries[] | .key as $i |
+        (if $mask[$i:$i+1] == "1" then "启用" else "关闭" end) + "  " +
+        .value.type + "  端口 " + (.value.listen_port | tostring)' "$yg_config"
+else
+echo -e "🚀【 Vless-reality 】${yellow}端口:$vl_port  Reality域名证书伪装地址：$(sed 's://.*::g' "$yg_config" | jq -r '.inbounds[0].tls.server_name')${plain}"
 if [[ "$tls" = "false" ]]; then
 echo -e "🚀【   Vmess-ws    】${yellow}端口:$vm_port   证书形式:$vm_zs   Argo状态:$argoym${plain}"
 else
@@ -4208,6 +4440,7 @@ echo -e "🚀【  Hysteria-2   】${yellow}端口:$hy2_port  证书形式:$hy2_z
 echo -e "🚀【    Tuic-v5    】${yellow}端口:$tu5_port  证书形式:$tu5_zs  转发多端口: $tu5zfport${plain}"
 if [[ "$sbnh" != "1.10" ]]; then
 echo -e "🚀【    Anytls     】${yellow}端口:$an_port  证书形式:$an_zs${plain}"
+fi
 fi
 if [ -s /etc/s-box/subport.log ]; then
 showsubport=$(cat /etc/s-box/subport.log)
@@ -4220,10 +4453,10 @@ echo "Sing-box本地IP订阅地址：http://$suburl/sbox.json"
 echo "聚合协议本地IP订阅地址：http://$suburl/jhsub.txt"
 fi
 fi
-if [ "$argoym" = "已开启" ]; then
-#echo -e "Vmess-UUID：${yellow}$(sed 's://.*::g' /etc/s-box/sb.json | jq -r '.inbounds[0].users[0].uuid')${plain}"
-#echo -e "Vmess-Path：${yellow}$(sed 's://.*::g' /etc/s-box/sb.json | jq -r '.inbounds[1].transport.path')${plain}"
-if ps -ef 2>/dev/null | grep "[l]ocalhost:$(sed 's://.*::g' /etc/s-box/sb.json | jq -r '.inbounds[1].listen_port')" >/dev/null 2>&1; then
+if [[ "$argoym" == "已开启" && "$yg_mask" == 11111 ]]; then
+#echo -e "Vmess-UUID：${yellow}$(sed 's://.*::g' "$yg_config" | jq -r '.inbounds[0].users[0].uuid')${plain}"
+#echo -e "Vmess-Path：${yellow}$(sed 's://.*::g' "$yg_config" | jq -r '.inbounds[1].transport.path')${plain}"
+if ps -ef 2>/dev/null | grep "[l]ocalhost:$(sed 's://.*::g' "$yg_config" | jq -r '.inbounds[1].listen_port')" >/dev/null 2>&1; then
 echo -e "Argo临时域名：${yellow}$(cat /etc/s-box/argo.log 2>/dev/null | grep -a trycloudflare.com | awk 'NR==2{print}' | awk -F// '{print $2}' | awk '{print $1}')${plain}"
 fi
 if ps -ef 2>/dev/null | grep -q '[c]loudflared.*run'; then
@@ -4324,11 +4557,11 @@ do
 [[ -n $(ss -tunlp | grep -w udp | awk '{print $5}' | sed 's/.*://g' | grep -w "$port") || -n $(ss -tunlp | grep -w tcp | awk '{print $5}' | sed 's/.*://g' | grep -w "$port") ]] && yellow "\n端口被占用，请重新输入端口" && readp "自定义端口:" port
 done
 fi
-s5port=$(sed 's://.*::g' /etc/s-box/sb.json | jq -r '.outbounds[] | select(.type == "socks") | .server_port')
+s5port=$(sed 's://.*::g' "$yg_config" | jq -r '.outbounds[] | select(.type == "socks") | .server_port')
 [[ "$sbnh" == "1.10" ]] && num=10 || num=11
 sed -i "127s/$s5port/$port/g" /etc/s-box/sb10.json
 sed -i "165s/$s5port/$port/g" /etc/s-box/sb11.json
-cp /etc/s-box/sb${num}.json /etc/s-box/sb.json
+cp /etc/s-box/sb${num}.json "$yg_config"
 restartsb
 }
 unins(){
@@ -4465,7 +4698,7 @@ red "~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 green " 1. 一键安装 Sing-box" 
 green " 2. 删除卸载 Sing-box"
 white "----------------------------------------------------------------------------------"
-green " 3. 变更配置 【双证书TLS/UUID路径/Argo/IP优先/TG通知/Warp/订阅/CDN优选】" 
+green " 3. 变更配置 【节点开关/双证书TLS/UUID路径/Argo/IP优先/TG通知/Warp/订阅/CDN优选】"
 green " 4. 更改主端口/添加多端口跳跃复用" 
 green " 5. 三通道域名分流"
 green " 6. 关闭/重启 Sing-box"   
