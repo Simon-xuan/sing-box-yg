@@ -2,6 +2,20 @@
 
 基于 [甬哥 sing-box-yg](https://github.com/yonggekkk/sing-box-yg)，沿用中文数字菜单和 GPL-3.0 许可。[查看分支提交记录](https://github.com/Simon-xuan/sing-box-yg/commits/main/)
 
+## 一键部署 · 新服务器
+
+**已有 Simon-xuan 分支的服务器**，请运行 `cd /root && sb`，选择 **7** 更新管理脚本。更新后主菜单顶部会显示 **Simon-xuan分支特殊开发**。无需重装或更新内核。
+
+**新装前请注意**，脚本启动时可能安装系统依赖。遇到“是否开放端口，关闭防火墙？”时，建议输入 **2** 保留已有防火墙，按需自行放行端口。直接回车会执行关闭防火墙、清理规则等操作，还可能停止 Apache。
+
+在新 VPS 的 root 终端复制以下命令。需要 Bash 和 curl。下载和语法检查通过后会打开交互菜单，确认顶部标识后选择 **1** 安装。
+
+```bash
+(cd /root && f=$(mktemp) && trap 'rm -f -- "$f"' EXIT && curl -fsSL --retry 2 -o "$f" https://raw.githubusercontent.com/Simon-xuan/sing-box-yg/main/sb.sh && bash -n "$f" && bash "$f")
+```
+
+命令使用本仓库 `main` 的最新脚本，以 root 权限运行。[查看脚本](sb.sh) · [查看更新记录](https://github.com/Simon-xuan/sing-box-yg/commits/main/sb.sh)
+
 ## 最新变更 · 2026-12-19
 
 - **新增节点开关。** 首次安装仍按上游流程生成节点。之后运行 `sb`，选 **3 → 10**，可以逐个关闭或恢复协议。首页显示保存的开关状态，分享链接、聚合订阅、Mihomo 和 sing-box 客户端配置按启用状态生成。
