@@ -1,3 +1,31 @@
+# sing-box-yg · Simon-xuan 维护分支
+
+基于 [甬哥上游](https://github.com/yonggekkk/sing-box-yg)，沿用数字菜单和 GPL-3.0 许可。2026-12-19 起，本分支为 REALITY 增加独立握手目标，并在更新时保留它。
+
+| 在 `sb` 中选择 | 行为 |
+| --- | --- |
+| 3 → 1 → 1 | 修改 REALITY 域名。回车保留现有域名，接着选择沿用原方式、指定本机 HTTPS 端口或恢复域名联动。 |
+| 7 | 从本仓库 main 下载新版管理脚本，检查分支标志和 Bash 语法，成功后替换原程序。 |
+| 8 | 从 SagerNet 获取指定内核。相同模板系列保留当前运行配置。跨 1.10 和其他版本系列时切换对应模板并带入 SNI、握手地址和端口。 |
+
+**首次使用**　已有上游安装不会自动切换下载源。迁移前单独备份现有脚本、内核和配置，核对本机模板兼容性，再将经审查的本分支 `sb.sh` 作为管理脚本使用。已有安装不要重跑一键安装或卸载。脚本版本显示仍跟随上游 `version`，本分支改动以 Git 提交为准。
+
+**本机 HTTPS**　仅在已有独立的本地 TLS 服务、正确的域名证书及对应监听后才选该模式。目标固定在回环地址，端口必须与入站不同。沿用模式下，原来随域名联动的目标仍联动，独立目标保持原样。恢复联动前确认域名不会解析回同一个公网入口。本分支不创建站点、证书或 DNS 记录。
+
+**变更保护**　菜单 3 的上述入口及菜单 8 依赖 Python 3 和上游模板排版。先暂存并核对三个文件，用候选内核执行配置检查，通过后替换并重启。重启命令失败时尝试恢复本次文件并重启原服务。成功后清理临时副本。不能替代长期备份、服务健康检查或真实握手验证。下载与版本检查不等同于发行签名验证。其他上游菜单仍保留各自原有行为。
+
+## 与上游同步
+
+[同步工作流](https://github.com/Simon-xuan/sing-box-yg/actions/workflows/sync-upstream.yml) 每天 UTC 02:23（北京时间 10:23）检查一次，也可以在 Actions 页面手动运行。仅 main 上的定时和手动运行允许写入。先在只读作业尝试合并、检查脚本并跑隔离测试，写入作业重新核对上游提交和合并结果，正常快进推送，不强推。
+
+冲突、上游更改 `.github` 或 `tests`、校验失败或远端出现并发变更时，查看 Actions 失败记录并人工处理。同步不会登录服务器、更新已安装脚本或调用菜单 8。通用测试不能替代对上游 root 脚本的安全审查。
+
+本地测试见 [AGENTS.md](AGENTS.md)。
+
+---
+
+## 以下保留上游使用说明
+
 ### 一、Sing-box-yg精装桶一键五协议共存脚本（VPS专用）
 
 ### 注：本项目分享订阅节点都为本地化生成，不使用节点转换、订阅器等第三方外链引用，无需担心节点订阅被外链作者查看
@@ -41,11 +69,11 @@
 ### VPS专用一键脚本如下：快捷方式：```sb```
 
 ```
-bash <(wget -qO- https://raw.githubusercontent.com/yonggekkk/sing-box-yg/main/sb.sh)
+bash <(wget -qO- https://raw.githubusercontent.com/Simon-xuan/sing-box-yg/main/sb.sh)
 ```
 或者
 ```
-bash <(curl -Ls https://raw.githubusercontent.com/yonggekkk/sing-box-yg/main/sb.sh)
+bash <(curl -Ls https://raw.githubusercontent.com/Simon-xuan/sing-box-yg/main/sb.sh)
 ```
 
 一键快捷命令现实本地IP订阅：```printf '3\n8\n1\n订阅密码' | sb```

@@ -1,0 +1,95 @@
+name: 检查与同步甬哥上游
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: ['codex/**']
+  schedule:
+    - cron: '23 2 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: yg-sync-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      head: ${{ steps.merge.outputs.head }}
+      tree: ${{ steps.merge.outputs.tree }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          filter: blob:none
+      - name: 在只读环境预合并上游
+        id: merge
+        if: github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+        shell: bash
+        run: |
+          set -euo pipefail
+          git fetch --no-tags --filter=blob:none https://github.com/yonggekkk/sing-box-yg.git refs/heads/main
+          head=$(git rev-parse FETCH_HEAD)
+          if git merge-base --is-ancestor "$head" HEAD; then
+            echo "上游已同步，本次仅验证当前分支。" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          base=$(git merge-base HEAD "$head")
+          if ! git diff --quiet "$base" "$head" -- .github tests; then
+            echo "::error::上游更改了工作流或测试目录，请手动审查，未更新 main"
+            exit 1
+          fi
+          git -c user.name=sync -c user.email=sync@example.invalid merge --no-commit --no-ff "$head" || {
+            echo "::error::合并冲突，未更新 main，请手动处理"
+            exit 1
+          }
+          echo "head=$head" >> "$GITHUB_OUTPUT"
+          echo "tree=$(git write-tree)" >> "$GITHUB_OUTPUT"
+      - name: 验证菜单、模板、脚本更新及回滚
+        run: |
+          bash -n sb.sh
+          python3 -B tests/test_fork.py
+
+  publish:
+    needs: check
+    if: >-
+      github.repository == 'Simon-xuan/sing-box-yg' &&
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') &&
+      needs.check.outputs.head != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+          filter: blob:none
+      - name: 重新核对已测试的合并结果并快进 main
+        env:
+          CHECKED_HEAD: ${{ needs.check.outputs.head }}
+          CHECKED_TREE: ${{ needs.check.outputs.tree }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          # 不在有写权限的作业中执行候选脚本或来自上游的测试。
+          git fetch --no-tags --filter=blob:none https://github.com/yonggekkk/sing-box-yg.git refs/heads/main
+          head=$(git rev-parse FETCH_HEAD)
+          test "$head" = "$CHECKED_HEAD"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git diff --quiet "$(git merge-base HEAD "$head")" "$head" -- .github tests
+          tree=$(git merge-tree --write-tree HEAD "$head")
+          test "$tree" = "$CHECKED_TREE"
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          commit=$(git commit-tree "$tree" -p HEAD -p "$head" -m "同步 yonggekkk/sing-box-yg 上游 ${head:0:12}")
+          git push origin "$commit:refs/heads/main"
+          echo "已合并 $head 到 $commit" >> "$GITHUB_STEP_SUMMARY"

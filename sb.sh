@@ -1,4 +1,5 @@
 #!/bin/bash
+# Simon-xuan 分支，2026-12-19。菜单 3、7、8 支持独立握手目标与安全切换。
 export LANG=en_US.UTF-8
 red='\033[0;31m'
 green='\033[0;32m'
@@ -2549,7 +2550,7 @@ inssbjsonser
 sbservice
 sbactive
 #curl -sL https://gitlab.com/rwkgyg/sing-box-yg/-/raw/main/version/version | awk -F "更新内容" '{print $1}' | head -n 1 > /etc/s-box/v
-curl -sL https://raw.githubusercontent.com/yonggekkk/sing-box-yg/main/version | awk -F "更新内容" '{print $1}' | head -n 1 > /etc/s-box/v
+curl -sL https://raw.githubusercontent.com/Simon-xuan/sing-box-yg/main/version | awk -F "更新内容" '{print $1}' | head -n 1 > /etc/s-box/v
 red "~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~"
 lnsb && blue "Sing-box-yg脚本安装成功，脚本快捷方式：sb" && cronsb
 echo
@@ -2561,9 +2562,163 @@ red "~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 echo
 }
 
+# BEGIN fork-reality
+# 2026-12-19：独立管理 SNI 和握手目标。保留上游依赖的 JSON 行号。
+yg_stage_reality(){
+python3 -I -B - "$@" <<'PY_REALITY'
+import copy
+import json
+from pathlib import Path
+import re
+import sys
+
+root, stage = map(Path, sys.argv[1:3])
+sni, mode, port, family = sys.argv[3:]
+
+def fail(reason):
+    sys.exit("未应用设置，" + reason)
+
+def load(path):
+    if path.is_symlink() or not path.is_file():
+        fail("缺少常规配置文件 " + path.name)
+    text = path.read_bytes().decode()
+    obj = json.loads(text)
+    entry = obj["inbounds"][0]
+    if entry["type"] != "vless" or not entry["tls"]["reality"]["enabled"]:
+        fail("首个入站并非 VLESS REALITY，请先检查模板")
+    return text, obj
+
+def render(path, values):
+    text, obj = load(path)
+    expected = copy.deepcopy(obj)
+    tls = expected["inbounds"][0]["tls"]
+    tls["server_name"] = values[0]
+    tls["reality"]["handshake"].update(server=values[1], server_port=values[2])
+    lines = text.splitlines(keepends=True)
+    for index, key, value in zip((22, 26, 27), ("server_name", "server", "server_port"), values):
+        # 未知版式必须停止，避免破坏按行定位的端口、证书和分流菜单。
+        match = re.fullmatch(r'(\s*"' + key + r'"\s*:\s*)("[^"\r\n]*"|[0-9]+)(\s*,?\s*)', lines[index])
+        if not match:
+            fail(path.name + " 的排版已变化，请先核对上游格式")
+        lines[index] = match[1] + json.dumps(value) + match[3]
+    result = "".join(lines)
+    if json.loads(result) != expected:
+        fail(path.name + " 修改范围不符")
+    return result
+
+try:
+    _, active = load(root / "sb.json")
+    entry = active["inbounds"][0]
+    tls = entry["tls"]
+    target = tls["reality"]["handshake"]
+    old = tls["server_name"]
+    sni = sni or old
+    host, number = target["server"], target["server_port"]
+    if mode == "local":
+        if not re.fullmatch(r"[1-9][0-9]{0,4}", port):
+            fail("请填写 1 到 65535 的本地 HTTPS 端口")
+        host, number = "127.0.0.1", int(port)
+    elif mode == "linked" or (mode == "keep" and (host, number) == (old, 443)):
+        host, number = sni, 443
+    elif mode != "keep":
+        fail("未知的握手设置")
+    if not 0 < number <= 65535 or not host:
+        fail("握手地址或端口无效")
+    if host in ("127.0.0.1", "::1", "localhost") and number == entry["listen_port"]:
+        fail("本地握手端口与入站端口重复")
+    label = r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
+    if len(sni) > 253 or not re.fullmatch(label + r"(?:\." + label + r")+", sni):
+        fail("请填写有效的 ASCII 域名")
+    values = (sni, host, number)
+    for name in ("sb10.json", "sb11.json", "sb.json"):
+        data = render(root / name, values)
+        (stage / name).write_bytes(data.encode())
+    if family:
+        # 只有跨模板系列切换内核，才替换运行配置中的其他字段。
+        if family not in ("10", "11"):
+            fail("未知内核系列")
+        (stage / "sb.json").write_bytes((stage / ("sb" + family + ".json")).read_bytes())
+except (ValueError, TypeError, KeyError, IndexError, OSError, AttributeError):
+    fail("配置结构不兼容或暂存失败，原文件未更改")
+PY_REALITY
+}
+
+yg_download_core(){
+    local version="$1" dest="$2" name="sing-box-$1-linux-$cpu"
+    [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9.-]+)?$ ]] || return 1
+    curl -fsSL --retry 2 -o "$dest/pkg.tar.gz" \
+        "https://github.com/SagerNet/sing-box/releases/download/v$version/$name.tar.gz" || return 1
+    tar -xzOf "$dest/pkg.tar.gz" "$name/sing-box" > "$dest/sing-box" || return 1
+    chmod 755 "$dest/sing-box" || return 1
+    [[ $("$dest/sing-box" version | awk '/^sing-box version /{print $3;exit}') == "$version" ]]
+}
+
+# 事务限定在独立子 shell 内。下载或检查失败时不替换现有文件。
+yg_apply(){
+    (
+    umask 077
+    local root=/etc/s-box name check version="$4" family="" files="sb10.json sb11.json sb.json"
+    stage=$(mktemp -d "$root/.yg-stage.XXXXXXXX") || exit 1
+    trap 'rm -rf -- "$stage"' EXIT
+    check="$root/sing-box"
+    if [[ -n "$version" ]]; then
+        yg_download_core "$version" "$stage" || { red "新内核下载或版本核验失败"; exit 1; }
+        check="$stage/sing-box"
+        files="$files sing-box"
+        if [[ "$sbnh" == 1.10 && "$version" != 1.10.* ]]; then family=11; fi
+        if [[ "$sbnh" != 1.10 && "$version" == 1.10.* ]]; then family=10; fi
+    fi
+    yg_stage_reality "$root" "$stage" "$1" "$2" "$3" "$family" || exit 1
+    "$check" check -c "$stage/sb.json" >/dev/null 2>&1 || { red "内核校验配置失败，未改动原文件"; exit 1; }
+    mkdir "$stage/before" || exit 1
+    for name in $files; do
+        cp -p "$root/$name" "$stage/before/$name" || exit 1
+    done
+    yg_restore(){
+        trap '' HUP INT TERM
+        for name in $files; do
+            mv -f "$stage/before/$name" "$root/$name" || {
+                trap - EXIT
+                red "恢复失败，请保留并检查 $stage/before"
+                exit 1
+            }
+        done
+        if restartsb; then
+            red "变更失败，已恢复原文件并重启"
+        else
+            red "已恢复原文件，原服务重启失败，请检查"
+        fi
+        exit 1
+    }
+    trap yg_restore HUP INT TERM
+    for name in $files; do
+        mv -f "$stage/$name" "$root/$name" || yg_restore
+    done
+    restartsb || yg_restore
+    trap - HUP INT TERM
+    )
+}
+
+yg_edit_reality(){
+    local sni choice mode port=""
+    read -r -p "请输入 REALITY 域名（回车保留）：" sni || return 1
+    green "1：沿用原握手方式（回车默认）　2：本机独立 HTTPS 端口　3：恢复域名联动 443　0：取消"
+    read -r -p "请选择：" choice || return 1
+    case "$choice" in
+        1|"") mode=keep ;;
+        2) mode=local; read -r -p "本机 HTTPS 端口：" port || return 1 ;;
+        3) mode=linked ;;
+        *) return 1 ;;
+    esac
+    yg_apply "$sni" "$mode" "$port" "" || return 1
+    sbshare >/dev/null 2>&1 || yellow "分享信息刷新失败，请检查菜单 9"
+    blue "REALITY 配置已同步到运行文件和两个模板"
+}
+# END fork-reality
+
 changeym(){
 [ -f /root/ygkkkca/ca.log ] && ymzs="$yellow切换为域名证书：$(cat /root/ygkkkca/ca.log 2>/dev/null)$plain" || ymzs="$yellow未申请域名证书，无法切换$plain"
-vl_na="正在使用的域名：$(sed 's://.*::g' /etc/s-box/sb.json | jq -r '.inbounds[0].tls.server_name')。$yellow更换符合reality要求的域名，不支持证书域名$plain"
+vl_na="正在使用的域名：$(sed 's://.*::g' /etc/s-box/sb.json | jq -r '.inbounds[0].tls.server_name')。$yellow可保留当前握手目标，或指定本机 HTTPS 端口$plain"
 tls=$(sed 's://.*::g' /etc/s-box/sb.json | jq -r '.inbounds[1].tls.enabled')
 [[ "$tls" = "false" ]] && vm_na="当前已关闭TLS。$ymzs ${yellow}将开启TLS，Argo隧道将不支持开启${plain}" || vm_na="正在使用的域名证书：$(cat /root/ygkkkca/ca.log 2>/dev/null)。$yellow切换为关闭TLS，Argo隧道将可用$plain"
 hy2_sniname=$(sed 's://.*::g' /etc/s-box/sb.json | jq -r '.inbounds[2].tls.key_path')
@@ -2588,15 +2743,7 @@ fi
 green "0：返回上层"
 readp "请选择：" menu
 if [ "$menu" = "1" ]; then
-readp "请输入vless-reality域名 (回车使用apple.com)：" menu
-ym_vl_re=${menu:-apple.com}
-a=$(sed 's://.*::g' /etc/s-box/sb.json | jq -r '.inbounds[0].tls.server_name')
-b=$(sed 's://.*::g' /etc/s-box/sb.json | jq -r '.inbounds[0].tls.reality.handshake.server')
-c=$(cat /etc/s-box/vl_reality.txt | cut -d'=' -f5 | cut -d'&' -f1)
-echo $sbfiles | xargs -n1 sed -i "23s/$a/$ym_vl_re/"
-echo $sbfiles | xargs -n1 sed -i "27s/$b/$ym_vl_re/"
-restartsb && sbshare > /dev/null 2>&1
-blue "Vless-reality域名证书更换完毕"
+yg_edit_reality || return 1
 elif [ "$menu" = "2" ]; then
 if [ -f /root/ygkkkca/ca.log ]; then
 a=$(sed 's://.*::g' /etc/s-box/sb.json | jq -r '.inbounds[1].tls.enabled')
@@ -3076,7 +3223,7 @@ changeserv(){
 sbactive
 echo
 green "Sing-box配置变更选择如下:"
-readp "1：更换Reality域名伪装地址、切换自签证书与Acme域名证书、开关TLS\n2：更换全协议UUID(密码)、Vmess-Path路径\n3：设置Argo临时隧道、固定隧道\n4：切换IPV4或IPV6的代理优先级 (仅 1.10.7 内核可用)\n5：设置Telegram推送节点通知\n6：更换Warp-wireguard出站账户\n7：设置Gitlab订阅分享链接\n8：设置本地IP订阅分享链接\n9：设置所有Vmess节点的CDN优选地址\n0：返回上层\n请选择【0-9】：" menu
+readp "1：设置 REALITY 域名与握手目标、切换自签证书与Acme域名证书、开关TLS\n2：更换全协议UUID(密码)、Vmess-Path路径\n3：设置Argo临时隧道、固定隧道\n4：切换IPV4或IPV6的代理优先级 (仅 1.10.7 内核可用)\n5：设置Telegram推送节点通知\n6：更换Warp-wireguard出站账户\n7：设置Gitlab订阅分享链接\n8：设置本地IP订阅分享链接\n9：设置所有Vmess节点的CDN优选地址\n0：返回上层\n请选择【0-9】：" menu
 if [ "$menu" = "1" ];then
 changeym
 elif [ "$menu" = "2" ];then
@@ -3833,17 +3980,24 @@ rm /tmp/crontab.tmp
 }
 
 lnsb(){
-rm -rf /usr/bin/sb
-curl -L -o /usr/bin/sb -# --retry 2 --insecure https://raw.githubusercontent.com/yonggekkk/sing-box-yg/main/sb.sh
-chmod +x /usr/bin/sb
+local tmp
+tmp=$(mktemp /usr/bin/.sb-update.XXXXXXXX) || return 1
+if curl -fsSL --retry 2 -o "$tmp" https://raw.githubusercontent.com/Simon-xuan/sing-box-yg/main/sb.sh &&
+   grep -qx '# BEGIN fork-reality' "$tmp" && bash -n "$tmp" &&
+   chmod 755 "$tmp" && mv -f "$tmp" /usr/bin/sb; then
+    return 0
+fi
+rm -f "$tmp"
+red "脚本下载或检查失败，保留旧版本"
+return 1
 }
 
 upsbyg(){
 if [[ ! -f '/usr/bin/sb' ]]; then
 red "未正常安装Sing-box-yg" && exit
 fi
-lnsb
-curl -sL https://raw.githubusercontent.com/yonggekkk/sing-box-yg/main/version | awk -F "更新内容" '{print $1}' | head -n 1 > /etc/s-box/v
+lnsb || return 1
+curl -sL https://raw.githubusercontent.com/Simon-xuan/sing-box-yg/main/version | awk -F "更新内容" '{print $1}' | head -n 1 > /etc/s-box/v
 green "Sing-box-yg安装脚本升级成功" && sleep 5 && sb
 }
 
@@ -3884,27 +4038,10 @@ sb
 fi
 if [[ -n $upcore ]]; then
 green "开始下载并更新Sing-box内核……请稍等"
-sbname="sing-box-$upcore-linux-$cpu"
-curl -L -o /etc/s-box/sing-box.tar.gz  -# --retry 2 https://github.com/SagerNet/sing-box/releases/download/v$upcore/$sbname.tar.gz
-if [[ -f '/etc/s-box/sing-box.tar.gz' ]]; then
-tar xzf /etc/s-box/sing-box.tar.gz -C /etc/s-box
-mv /etc/s-box/$sbname/sing-box /etc/s-box
-rm -rf /etc/s-box/{sing-box.tar.gz,$sbname}
-if [[ -f '/etc/s-box/sing-box' ]]; then
-chown root:root /etc/s-box/sing-box
-chmod +x /etc/s-box/sing-box
-sbnh=$(/etc/s-box/sing-box version 2>/dev/null | awk '/version/{print $NF}' 2>/dev/null | cut -d '.' -f 1,2)
-[[ "$sbnh" == "1.10" ]] && num=10 || num=11
-rm -rf /etc/s-box/sb.json
-cp /etc/s-box/sb${num}.json /etc/s-box/sb.json
-restartsb && sbshare > /dev/null 2>&1
-blue "成功升级/切换 Sing-box 内核版本：$(/etc/s-box/sing-box version | awk '/version/{print $NF}')" && sleep 3 && sb
-else
-red "下载 Sing-box 内核不完整，安装失败，请重试" && upsbcroe
-fi
-else
-red "下载 Sing-box 内核失败或不存在，请重试" && upsbcroe
-fi
+yg_apply "" keep "" "$upcore" || { red "未能切换到新内核"; return 1; }
+sbnh=$(echo "$upcore" | cut -d '.' -f 1,2)
+sbshare > /dev/null 2>&1 || yellow "分享信息刷新失败，请检查菜单 9"
+blue "成功升级/切换 Sing-box 内核版本：$upcore" && sleep 3 && sb
 else
 red "版本号检测出错，请重试" && upsbcroe
 fi
@@ -3934,7 +4071,7 @@ iptables -t nat -F PREROUTING >/dev/null 2>&1
 netfilter-persistent save >/dev/null 2>&1
 service iptables save >/dev/null 2>&1
 green "Sing-box卸载完成！"
-blue "欢迎继续使用Sing-box-yg脚本：bash <(curl -Ls https://raw.githubusercontent.com/yonggekkk/sing-box-yg/main/sb.sh)"
+blue "欢迎继续使用Sing-box-yg脚本：bash <(curl -Ls https://raw.githubusercontent.com/Simon-xuan/sing-box-yg/main/sb.sh)"
 echo
 }
 
@@ -4332,7 +4469,7 @@ green " 3. 变更配置 【双证书TLS/UUID路径/Argo/IP优先/TG通知/Warp/�
 green " 4. 更改主端口/添加多端口跳跃复用" 
 green " 5. 三通道域名分流"
 green " 6. 关闭/重启 Sing-box"   
-green " 7. 更新 Sing-box-yg 脚本"
+green " 7. 更新 Sing-box-yg 脚本（Simon-xuan 分支）"
 green " 8. 更新/切换/指定 Sing-box 内核版本"
 white "----------------------------------------------------------------------------------"
 green " 9. 刷新并查看节点 【Mihomo/SFA+SFI+SFW三合一配置/订阅链接/推送TG通知】"
@@ -4348,14 +4485,14 @@ white "-------------------------------------------------------------------------
 green " 0. 退出脚本"
 red "~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~"
 insV=$(cat /etc/s-box/v 2>/dev/null)
-latestV=$(curl -sL https://raw.githubusercontent.com/yonggekkk/sing-box-yg/main/version | awk -F "更新内容" '{print $1}' | head -n 1)
+latestV=$(curl -sL https://raw.githubusercontent.com/Simon-xuan/sing-box-yg/main/version | awk -F "更新内容" '{print $1}' | head -n 1)
 if [ -f /etc/s-box/v ]; then
 if [ "$insV" = "$latestV" ]; then
 echo -e "当前 Sing-box-yg 脚本最新版：${bblue}${insV}${plain} (已安装)"
 else
 echo -e "当前 Sing-box-yg 脚本版本号：${bblue}${insV}${plain}"
 echo -e "检测到最新 Sing-box-yg 脚本版本号：${yellow}${latestV}${plain} (可选择7进行更新)"
-echo -e "${yellow}$(curl -sL https://raw.githubusercontent.com/yonggekkk/sing-box-yg/main/version)${plain}"
+echo -e "${yellow}$(curl -sL https://raw.githubusercontent.com/Simon-xuan/sing-box-yg/main/version)${plain}"
 fi
 else
 echo -e "当前 Sing-box-yg 脚本版本号：${bblue}${latestV}${plain}"
